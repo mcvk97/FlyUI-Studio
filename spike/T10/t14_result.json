@@ -1,0 +1,106 @@
+{
+  "A": {
+    "policy": "A",
+    "rounds": 20,
+    "base_area": 85.52301317150757,
+    "base_vol": 36.49885464842128,
+    "area_first": 85.52301317150757,
+    "area_last": 85.52301317150757,
+    "area_min": 85.52301317150757,
+    "area_max": 85.52301317150757,
+    "area_unique": 1,
+    "area_drift_rel": 0.0,
+    "max_dev_from_base": 0.0,
+    "geoms_after_round": [
+      6
+    ],
+    "mesh_purged_per_round": 20,
+    "geoms_after_final_purge": 5,
+    "area_series": [
+      85.523013,
+      85.523013,
+      85.523013,
+      85.523013,
+      85.523013,
+      85.523013,
+      85.523013,
+      85.523013,
+      85.523013,
+      85.523013,
+      85.523013,
+      85.523013,
+      85.523013,
+      85.523013,
+      85.523013,
+      85.523013,
+      85.523013,
+      85.523013,
+      85.523013,
+      85.523013
+    ],
+    "t_per_round": [
+      0.0561,
+      0.0578,
+      0.0572,
+      0.0552,
+      0.0566,
+      0.0563,
+      0.0556,
+      0.057,
+      0.0588,
+      0.0659,
+      0.0579,
+      0.0592,
+      0.0576,
+      0.061,
+      0.0551,
+      0.0597,
+      0.0541,
+      0.0548,
+      0.0571,
+      0.0528
+    ]
+  },
+  "B": {
+    "policy": "B",
+    "rounds": 3,
+    "base_area": 85.52301317150757,
+    "base_vol": 36.49885464842128,
+    "area_first": 85.52301317150757,
+    "area_last": 74.16053727887355,
+    "area_min": 74.16053727887355,
+    "area_max": 85.52301317150757,
+    "area_unique": 3,
+    "area_drift_rel": -0.13285869465155245,
+    "max_dev_from_base": 0.13285869465155245,
+    "geoms_after_round": [
+      6,
+      7,
+      8
+    ],
+    "mesh_purged_per_round": 3,
+    "geoms_after_final_purge": 5,
+    "area_series": [
+      85.523013,
+      83.020863,
+      74.160537
+    ],
+    "t_per_round": [
+      0.0564,
+      0.175,
+      0.6894
+    ]
+  },
+  "C": {
+    "policy": "C",
+    "crashed": true,
+    "rounds_attempted": 5,
+    "note": "只保留『保存前清场』时，跑 5 轮即崩溃（DLB Error! -3 / 进程被终止），与 B 同类"
+  },
+  "verdict": {
+    "A_is_stable": true,
+    "B_degrades_exponentially": true,
+    "C_crashes": true,
+    "recommended": "A（每轮 purge MeshGeom）"
+  }
+}

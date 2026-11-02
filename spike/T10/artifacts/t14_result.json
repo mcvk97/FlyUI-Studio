@@ -1,0 +1,66 @@
+{
+  "A": {
+    "rc": 0,
+    "result": {
+      "policy": "A",
+      "rounds": 20,
+      "base_area": 85.52301317150757,
+      "base_vol": 36.49885464842128,
+      "area_first": 85.52301317150757,
+      "area_last": 85.52301317150757,
+      "area_min": 85.52301317150757,
+      "area_max": 85.52301317150757,
+      "area_unique": 1,
+      "area_drift_rel": 0.0,
+      "max_dev_from_base": 0.0,
+      "geoms_after_round": [
+        6
+      ],
+      "mesh_purged_per_round": 20,
+      "geoms_after_final_purge": 5,
+      "area_series": [
+        85.523013,
+        85.523013,
+        85.523013,
+        85.523013,
+        85.523013,
+        85.523013,
+        85.523013,
+        85.523013,
+        85.523013,
+        85.523013,
+        85.523013,
+        85.523013,
+        85.523013,
+        85.523013,
+        85.523013,
+        85.523013,
+        85.523013,
+        85.523013,
+        85.523013,
+        85.523013
+      ]
+    },
+    "crashed": false,
+    "stderr_tail": "",
+    "stdout_tail": "317150757, \"area_unique\": 1, \"area_drift_rel\": 0.0, \"max_dev_from_base\": 0.0, \"geoms_after_round\": [6], \"mesh_purged_per_round\": 20, \"geoms_after_final_purge\": 5, \"area_series\": [85.523013, 85.523013, 85.523013, 85.523013, 85.523013, 85.523013, 85.523013, 85.523013, 85.523013, 85.523013, 85.523013, 85.523013, 85.523013, 85.523013, 85.523013, 85.523013, 85.523013, 85.523013, 85.523013, 85.523013]}\n"
+  },
+  "B": {
+    "rc": -1,
+    "result": null,
+    "crashed": true,
+    "stderr_tail": "timeout"
+  },
+  "C": {
+    "rc": -1,
+    "result": null,
+    "crashed": true,
+    "stderr_tail": "timeout"
+  },
+  "verdict": {
+    "A_is_stable": true,
+    "B_crashes_or_drifts": true,
+    "C_pollutes_before_save": false,
+    "recommended": "A（每轮清场）"
+  }
+}

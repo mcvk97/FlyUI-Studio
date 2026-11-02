@@ -1,0 +1,325 @@
+{
+  "cold": [
+    {
+      "mode": "cold",
+      "ok": true,
+      "t_import": 0.04949340000000001,
+      "t_build": 0.07919240000000001,
+      "t_rebuild": 0.006817099999999993,
+      "rebuild_effective": true,
+      "t_update": 1.3299999999993872e-05,
+      "t_compgeom": 0.03889319999999999,
+      "wet_area": 85.52301317150757,
+      "wet_vol": 36.49885464842128,
+      "rss": 37.1328125,
+      "peak": 40.8515625,
+      "t_total": 0.1816602
+    },
+    {
+      "mode": "cold",
+      "ok": true,
+      "t_import": 0.0477342,
+      "t_build": 0.0789773,
+      "t_rebuild": 0.007266699999999987,
+      "rebuild_effective": true,
+      "t_update": 1.3099999999988121e-05,
+      "t_compgeom": 0.03764519999999999,
+      "wet_area": 85.52301317150757,
+      "wet_vol": 36.49885464842128,
+      "rss": 37.01171875,
+      "peak": 41.0703125,
+      "t_total": 0.1786498
+    },
+    {
+      "mode": "cold",
+      "ok": true,
+      "t_import": 0.050014100000000006,
+      "t_build": 0.07742940000000001,
+      "t_rebuild": 0.007278699999999999,
+      "rebuild_effective": true,
+      "t_update": 1.3399999999996748e-05,
+      "t_compgeom": 0.038467500000000016,
+      "wet_area": 85.52301317150757,
+      "wet_vol": 36.49885464842128,
+      "rss": 37.2890625,
+      "peak": 41.41015625,
+      "t_total": 0.1805906
+    },
+    {
+      "mode": "cold",
+      "ok": true,
+      "t_import": 0.0481661,
+      "t_build": 0.07824160000000001,
+      "t_rebuild": 0.0069311999999999985,
+      "rebuild_effective": true,
+      "t_update": 1.3299999999993872e-05,
+      "t_compgeom": 0.03865769999999999,
+      "wet_area": 85.52301317150757,
+      "wet_vol": 36.49885464842128,
+      "rss": 37.046875,
+      "peak": 40.8984375,
+      "t_total": 0.1793731
+    },
+    {
+      "mode": "cold",
+      "ok": true,
+      "t_import": 0.0493131,
+      "t_build": 0.08848240000000002,
+      "t_rebuild": 0.0065012000000000125,
+      "rebuild_effective": true,
+      "t_update": 1.4099999999989121e-05,
+      "t_compgeom": 0.0397902,
+      "wet_area": 85.52301317150757,
+      "wet_vol": 36.49885464842128,
+      "rss": 36.8671875,
+      "peak": 40.6796875,
+      "t_total": 0.1922545
+    },
+    {
+      "mode": "cold",
+      "ok": true,
+      "t_import": 0.0533355,
+      "t_build": 0.08803739999999999,
+      "t_rebuild": 0.007658999999999999,
+      "rebuild_effective": true,
+      "t_update": 1.4600000000003499e-05,
+      "t_compgeom": 0.0408579,
+      "wet_area": 85.52301317150757,
+      "wet_vol": 36.49885464842128,
+      "rss": 37.296875,
+      "peak": 41.11328125,
+      "t_total": 0.1987529
+    },
+    {
+      "mode": "cold",
+      "ok": true,
+      "t_import": 0.06162770000000001,
+      "t_build": 0.08082400000000001,
+      "t_rebuild": 0.008684900000000023,
+      "rebuild_effective": true,
+      "t_update": 1.3299999999993872e-05,
+      "t_compgeom": 0.03854160000000001,
+      "wet_area": 85.52301317150757,
+      "wet_vol": 36.49885464842128,
+      "rss": 37.140625,
+      "peak": 40.984375,
+      "t_total": 0.1968938
+    },
+    {
+      "mode": "cold",
+      "ok": true,
+      "t_import": 0.0485013,
+      "t_build": 0.0806045,
+      "t_rebuild": 0.0063872000000000095,
+      "rebuild_effective": true,
+      "t_update": 1.3499999999999623e-05,
+      "t_compgeom": 0.048926499999999984,
+      "wet_area": 85.52301317150757,
+      "wet_vol": 36.49885464842128,
+      "rss": 37.30859375,
+      "peak": 41.08203125,
+      "t_total": 0.1928607
+    },
+    {
+      "mode": "cold",
+      "ok": true,
+      "t_import": 0.0570015,
+      "t_build": 0.0945437,
+      "t_rebuild": 0.008466299999999982,
+      "rebuild_effective": true,
+      "t_update": 1.5299999999995872e-05,
+      "t_compgeom": 0.0428723,
+      "wet_area": 85.52301317150757,
+      "wet_vol": 36.49885464842128,
+      "rss": 37.10546875,
+      "peak": 41.3046875,
+      "t_total": 0.21144390000000002
+    },
+    {
+      "mode": "cold",
+      "ok": true,
+      "t_import": 0.051511100000000004,
+      "t_build": 0.08503950000000002,
+      "t_rebuild": 0.006708099999999995,
+      "rebuild_effective": true,
+      "t_update": 1.6799999999983495e-05,
+      "t_compgeom": 0.039564199999999994,
+      "wet_area": 85.52301317150757,
+      "wet_vol": 36.49885464842128,
+      "rss": 37.94921875,
+      "peak": 41.16015625,
+      "t_total": 0.19028240000000002
+    }
+  ],
+  "single": {
+    "mode": "single",
+    "rc": 0,
+    "wall": 0.4722936,
+    "payload": {
+      "mode": "single",
+      "ok": true,
+      "version": "OpenVSP 3.42.3",
+      "python": "3.9.13",
+      "vsp_py_dir": "D:\\OpenVSP-3.42.3-win64\\python",
+      "t_import": 0.0489435,
+      "compgeom": {
+        "wet_area": 85.52301317150757,
+        "wet_vol": 36.49885464842128,
+        "t_update": 1.3600000000002499e-05,
+        "t_compgeom": 0.040871500000000005,
+        "n_geoms": 5,
+        "theo_area": 62.1618643988043,
+        "theo_vol": 35.77290554961896,
+        "comp_names": [
+          "fuselage",
+          "wing",
+          "htail",
+          "vtail",
+          "vtail",
+          "nacelle"
+        ],
+        "purged": 1,
+        "t_rebuild": 0.006118299999999993,
+        "rebuild_effective": true,
+        "n_parm_writes": 31,
+        "n_xsec_wing": 3
+      },
+      "exports": {
+        "STL": {
+          "sec": 0.015113300000000024,
+          "bytes": 974525,
+          "mesh_id": "JMALIANIGJ",
+          "tris": 3248,
+          "bbox_min": [
+            -0.0,
+            -5.5,
+            -1.5
+          ],
+          "bbox_max": [
+            8.8147,
+            5.5,
+            1.5
+          ]
+        },
+        "geoms_after_stl": 5,
+        "STEP": {
+          "sec": 0.07427790000000001,
+          "bytes": 626034
+        },
+        "VSP3": {
+          "sec": 0.005570500000000034,
+          "bytes": 252835,
+          "geoms": 5
+        }
+      },
+      "reload": {
+        "load_sec": 0.0591218,
+        "geoms": [
+          "fuselage",
+          "wing",
+          "htail",
+          "vtail",
+          "nacelle"
+        ],
+        "wet_area": 85.52301317150759,
+        "wet_vol": 36.49885464842128,
+        "rel_diff_area": 1.6616410236509793e-16,
+        "rel_diff_vol": 0.0,
+        "geoms_match": true
+      },
+      "mem_mb_start": 15.01171875,
+      "mem_mb_end": 39.19921875,
+      "mem_mb_peak": 47.765625,
+      "t_total": 0.4013561
+    },
+    "noise": "\n\n",
+    "stderr": "",
+    "cmd": [
+      "D:\\FlyUI\\runtime\\python39\\python.exe",
+      "D:\\FlyUI\\spike\\T01\\t01_worker.py",
+      "single",
+      "D:\\FlyUI\\spike\\T01\\artifacts"
+    ],
+    "expect_fail": false
+  },
+  "stress": {
+    "mode": "stress",
+    "rc": 0,
+    "wall": 2.5033245,
+    "payload": {
+      "mode": "stress",
+      "ok": true,
+      "n_a": 50,
+      "n_b": 50,
+      "baseline": {
+        "wet_area": 85.52301317150757,
+        "wet_vol": 36.49885464842128
+      },
+      "rebuild": {
+        "n": 50,
+        "min": 0.005965499999999957,
+        "p50": 0.00652795000000006,
+        "p95": 0.007403735000000037,
+        "max": 0.007965800000000023,
+        "mean": 0.006587568000000003
+      },
+      "compgeom": {
+        "n": 50,
+        "min": 0.03459299999999965,
+        "p50": 0.03749560000000007,
+        "p95": 0.04090989500000007,
+        "max": 0.04628450000000006,
+        "mean": 0.03776530000000001
+      },
+      "rss": {
+        "start": 40.234375,
+        "end": 42.44921875,
+        "peak": 42.4609375,
+        "growth_pct": 5.5048543689320395
+      },
+      "area_unique_values": 1,
+      "area_min": 85.52301317150757,
+      "area_max": 85.52301317150757,
+      "area_rel_spread": 0.0,
+      "mesh_purged_per_round": [
+        0,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "mesh_purged_total": 49,
+      "geoms_after_analysis": [
+        6
+      ],
+      "geoms_after_final_purge": 5,
+      "t_loop_total": 2.2176434000000005
+    },
+    "noise": "\n\n",
+    "stderr": "",
+    "cmd": [
+      "D:\\FlyUI\\runtime\\python39\\python.exe",
+      "D:\\FlyUI\\spike\\T01\\t01_worker.py",
+      "stress",
+      "D:\\FlyUI\\spike\\T01\\artifacts",
+      "--n",
+      "100"
+    ],
+    "expect_fail": false
+  },
+  "negative": {
+    "interpreter": "C:\\Users\\Administrator\\.workbuddy\\binaries\\python\\versions\\3.13.12\\python.EXE",
+    "rc": 2,
+    "stdout": "interpreter : C:\\Users\\Administrator\\.workbuddy\\binaries\\python\\versions\\3.13.12\\python.EXE\nversion     : 3.13.14 (main, Jun 11 2026, 04:04:46) [MSC v.1944 64 bit (AMD64)]\nIMPORT_FAILED ImportError\nDLL load failed while importing _vsp: 找不到指定的模块。",
+    "stderr": ""
+  },
+  "env": {
+    "host": "DESKTOP-MM8H4FT",
+    "os": "Windows-10-10.0.22621-SP0",
+    "python": "3.9.13 (tags/v3.9.13:6de2ca5, May 17 2022, 16:36:42) [MSC v.1929 64 bit (AMD64)]",
+    "cpu": "AMD64 Family 26 Model 68 Stepping 0, AuthenticAMD"
+  }
+}

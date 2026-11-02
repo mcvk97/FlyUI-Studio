@@ -1,0 +1,138 @@
+{
+  "total": 12,
+  "silent_fail_cases": 8,
+  "silent_fail_captured": 8,
+  "all_silent_captured": true,
+  "other_cases": [
+    {
+      "case": "S-05",
+      "title": "写超上限值",
+      "detail": "目标 3000000.000，读回 1000000.000（上限 1000000.000）→ 被裁剪=True"
+    },
+    {
+      "case": "S-08",
+      "title": "数值参数写字符串",
+      "detail": "异常即已捕获"
+    },
+    {
+      "case": "S-09",
+      "title": "删除不存在的几何 ID",
+      "detail": "DeleteGeom 返回 None，几何数 1→1"
+    },
+    {
+      "case": "S-11",
+      "title": "改参后不 Update 直接分析",
+      "detail": "改翼展 18→30 但未 Update，CompGeom 面积 91.6816→91.6816（自动重算=False）"
+    }
+  ],
+  "results": [
+    {
+      "case": "S-01",
+      "title": "FindParm 用错误的组名",
+      "expect": "silent_fail",
+      "raised": false,
+      "ret": "''",
+      "captured": true,
+      "detail": "FindParm 返回 ''（空串=失败但无异常）"
+    },
+    {
+      "case": "S-02",
+      "title": "SetParmVal 传空 parm_id",
+      "expect": "silent_fail",
+      "raised": false,
+      "ret": "{'set_ret': 11.0, 'area_before': 91.68162260588504, 'area_after': 91.68162260588504}",
+      "captured": true,
+      "detail": "SetParmVal('') 返回 11.0，湿面积 91.6816→91.6816（未变=True）"
+    },
+    {
+      "case": "S-03",
+      "title": "AddGeom 传无效类型名",
+      "expect": "silent_fail",
+      "raised": false,
+      "ret": "''",
+      "captured": true,
+      "detail": "AddGeom 返回 ''"
+    },
+    {
+      "case": "S-04",
+      "title": "AddGeom 传不支持类型（6 种）",
+      "expect": "silent_fail",
+      "raised": false,
+      "ret": "{'ROTOR': '<空串>', 'CONE': '<空串>', 'SPHERE': '<空串>', 'CUSTOM': '<空串>', 'MS_WING': '<空串>', 'RULED': '<空串>'}",
+      "captured": true,
+      "detail": "6/6 个类型返回空串：{'ROTOR': '<空串>', 'CONE': '<空串>', 'SPHERE': '<空串>', 'CUSTOM': '<空串>', 'MS_WING': '<空串>', 'RULED': '<空串>'}"
+    },
+    {
+      "case": "S-05",
+      "title": "写超上限值",
+      "expect": "ok",
+      "raised": false,
+      "ret": "{'target': 3000000.0, 'read': 1000000.0, 'hi': 1000000.0}",
+      "captured": true,
+      "detail": "目标 3000000.000，读回 1000000.000（上限 1000000.000）→ 被裁剪=True"
+    },
+    {
+      "case": "S-06",
+      "title": "计数类结果名存在但取不到值",
+      "expect": "silent_fail",
+      "raised": false,
+      "ret": "{'Num_Comps': {'doubles': 0, 'strings': 0}, 'Num_Meshes': {'doubles': 0, 'strings': 0}, 'Total_Num_Tris': {'doubles': 0, 'strings': 0}, 'Total_Num_Meshes': {'doubles': 0, 'strings': 0}, '_described_in",
+      "captured": true,
+      "detail": "名字存在但两种接口都取不到值：['Num_Comps', 'Num_Meshes', 'Total_Num_Tris', 'Total_Num_Meshes']"
+    },
+    {
+      "case": "S-07",
+      "title": "取不存在的结结果名",
+      "expect": "silent_fail",
+      "raised": false,
+      "ret": "{'doubles': 0, 'strings': 0}",
+      "captured": true,
+      "detail": "两种接口均为空：{'doubles': 0, 'strings': 0}"
+    },
+    {
+      "case": "S-08",
+      "title": "数值参数写字符串",
+      "expect": "raises",
+      "raised": true,
+      "exc": "TypeError: Wrong number or type of arguments for overloaded function 'SetParmVal'.\n  Possible C/C++ prototypes are:\n    vsp::SetParmVal(std::string const &,double)\n    vsp::SetParmVal(std::string const &,std::string const &,std::string const &,double)\n",
+      "captured": true,
+      "detail": "异常即已捕获"
+    },
+    {
+      "case": "S-09",
+      "title": "删除不存在的几何 ID",
+      "expect": "no_side_effect",
+      "raised": false,
+      "ret": "{'ret': None, 'n_before': 1, 'n_after': 1}",
+      "captured": false,
+      "detail": "DeleteGeom 返回 None，几何数 1→1"
+    },
+    {
+      "case": "S-10",
+      "title": "读不存在的 .vsp3",
+      "expect": "silent_fail",
+      "raised": false,
+      "ret": "{'ret': None, 'n': 0}",
+      "captured": true,
+      "detail": "ReadVSPFile 返回 None，几何数 0"
+    },
+    {
+      "case": "S-11",
+      "title": "改参后不 Update 直接分析",
+      "expect": "behavior",
+      "raised": false,
+      "ret": "{'a_before': 91.68162260588504, 'a_after': 91.68162260588504, 'param': 30.0}",
+      "captured": false,
+      "detail": "改翼展 18→30 但未 Update，CompGeom 面积 91.6816→91.6816（自动重算=False）"
+    },
+    {
+      "case": "S-12",
+      "title": "创建同名几何",
+      "expect": "silent_fail",
+      "raised": false,
+      "ret": "{'names': ['dup', 'dup'], 'id_a': 'GHJMTLRKQM', 'id_b': 'ZAGPWOFKSF'}",
+      "captured": true,
+      "detail": "同名为 dup 的几何被允许：['dup', 'dup']"
+    }
+  ]
+}

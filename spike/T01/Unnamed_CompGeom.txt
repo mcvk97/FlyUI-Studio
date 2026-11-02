@@ -1,0 +1,15 @@
+...Comp Geom...
+1 Num Comps
+2 Total Num Meshes
+880 Total Num Tris
+
+Theo_Area   Wet_Area   Theo_Vol    Wet_Vol  Name
+   91.682     91.682      8.497      8.497  w              
+-------------------------------------------------
+   91.682     91.682      8.497      8.497  Totals         
+
+Tag_Theo_Area   Tag_Wet_Area    Tag_Name
+       45.841         45.841    w_S_Surf0      
+       45.841         45.841    w_S_Surf1      
+WARNING: 1 open meshes merged
+     Merged: w

@@ -1,0 +1,27 @@
+...Comp Geom...
+5 Num Comps
+8 Total Num Meshes
+4160 Total Num Tris
+
+Theo_Area   Wet_Area   Theo_Vol    Wet_Vol  Name
+   32.196     27.883     10.061      9.283  fuselage       
+   38.911     33.272      2.911      2.651  wing           
+    7.341      7.307      0.245      0.245  htail          
+    3.666      3.666      0.142      0.142  vtail          
+    4.510      3.446      0.860      0.700  nacelle        
+-------------------------------------------------
+   86.625     75.574     14.218     13.020  Totals         
+
+Tag_Theo_Area   Tag_Wet_Area    Tag_Name
+       32.196         27.883    fuselage_S_Surf0
+       19.455         16.636    wing_S_Surf0   
+       19.455         16.636    wing_S_Surf1   
+        3.671          3.654    htail_S_Surf0  
+        3.671          3.654    htail_S_Surf1  
+        1.833          1.833    vtail_S_Surf0  
+        1.833          1.833    vtail_S_Surf1  
+        4.510          3.446    nacelle_S_Surf0
+WARNING: 3 open meshes merged
+     Merged: wing
+     Merged: htail
+     Merged: vtail

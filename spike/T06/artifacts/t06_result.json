@@ -1,0 +1,35 @@
+{
+  "vtk_version": "9.2.20220823",
+  "python": "3.9.13",
+  "mode": "offscreen",
+  "sizes": {
+    "720p": {
+      "seconds": 10.03,
+      "frames": 26348,
+      "fps_avg": 2626.93,
+      "frame_ms_p50": 0.06,
+      "frame_ms_p95": 0.23,
+      "frame_ms_max": 48.31,
+      "cells": 498996,
+      "window": [
+        1280,
+        720
+      ]
+    },
+    "1080p": {
+      "seconds": 10.079,
+      "frames": 15499,
+      "fps_avg": 1537.74,
+      "frame_ms_p50": 0.06,
+      "frame_ms_p95": 0.23,
+      "frame_ms_max": 89.08,
+      "cells": 498996,
+      "window": [
+        1920,
+        1080
+      ]
+    }
+  },
+  "pass_30fps": true,
+  "note": "离屏渲染路径，缺少 Qt 窗口合成，结果偏乐观；真实 GUI（Qt+VTK 同进程）帧率需在有 GUI 环境复测。"
+}

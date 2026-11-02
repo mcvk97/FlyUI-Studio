@@ -1,0 +1,41 @@
+{
+  "path": "Qt(QVTKRenderWindowInteractor) + VTK 9.6.2 + Windows 原生 OpenGL",
+  "platform": "windows",
+  "results": {
+    "720p": {
+      "window": [
+        1280,
+        720
+      ],
+      "cells": 498996,
+      "seconds": 8.005,
+      "frames": 965,
+      "fps_avg": 120.54,
+      "frame_ms_p50": 8.24,
+      "frame_ms_p95": 11.86,
+      "frame_ms_max": 19.91,
+      "gpu_synced": true,
+      "gl_vendor": "NVIDIA Corporation",
+      "gl_renderer": "NVIDIA GeForce RTX 5070/PCIe/SSE2",
+      "gl_version": "4.5.0 NVIDIA 617.42"
+    },
+    "1080p": {
+      "window": [
+        1920,
+        1080
+      ],
+      "cells": 498996,
+      "seconds": 8.008,
+      "frames": 963,
+      "fps_avg": 120.26,
+      "frame_ms_p50": 8.15,
+      "frame_ms_p95": 11.99,
+      "frame_ms_max": 20.02,
+      "gpu_synced": true,
+      "gl_vendor": "NVIDIA Corporation",
+      "gl_renderer": "NVIDIA GeForce RTX 5070/PCIe/SSE2",
+      "gl_version": "4.5.0 NVIDIA 617.42"
+    }
+  },
+  "pass_30fps": true
+}
