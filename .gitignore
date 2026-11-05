@@ -1,6 +1,13 @@
-# ---- 运行时（672 MB，用 requirements-lock.txt 重建）----
+# ---- 运行时与冻结产物（体积大、可重建，不进仓库）----
 runtime/python39/
 runtime/*.whl
+FlyUI_Studio_v0.1.1_Windows/
+FlyUI_Studio_v0.1.1_Windows.zip
+*.zip
+/build_win/
+/dist_win/
+src/*/dist_win/
+src/*/build_win/
 
 # ---- 二进制几何产物（可由脚本重新生成）----
 *.stp
@@ -21,11 +28,17 @@ __pycache__/
 *.pyo
 venv/
 .venv/
+.pytest_cache/
 
 # ---- 临时与日志 ----
 .tmp/
 *.log
 ~$*
+.board_check.js
 
 # ---- 工具 ----
 .workbuddy/
+
+# ---- 界面检查产生的临时工作目录（截图保留）----
+src/v0.2/flyui/shots/work/
+src/v0.2/flyui/shots/work*/

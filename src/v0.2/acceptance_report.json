@@ -1,0 +1,79 @@
+{
+  "summary": {
+    "total": 7,
+    "passed": 7,
+    "conclusion": "通过",
+    "note": "3D 帧率、OpenVSP 真实内核、崩溃后界面存活（需真实进程隔离）不在本次自动判定范围",
+    "timestamp": "2026-11-04 22:13:19"
+  },
+  "steps": [
+    {
+      "no": 1,
+      "title": "创建算例并显示基本信息",
+      "ok": true,
+      "detail": "rev=1 部件=6",
+      "evidence": {
+        "id": "case-876ed94d",
+        "name": "验收算例",
+        "path": "C:\\Users\\ADMINI~1\\AppData\\Local\\Temp\\flyui-accept-tlmt5r1y\\算例 方案A"
+      }
+    },
+    {
+      "no": 2,
+      "title": "改参数 revision 递增且内存/磁盘一致",
+      "ok": true,
+      "detail": "rev=2 span=12.5",
+      "evidence": {
+        "disk_revision": 2
+      }
+    },
+    {
+      "no": 3,
+      "title": "异步重建：有 task_id 与进度事件",
+      "ok": true,
+      "detail": "进度事件 6 次，耗时 8.54 ms",
+      "evidence": {
+        "task": "t-f3cdee8a",
+        "state": "succeeded"
+      }
+    },
+    {
+      "no": 4,
+      "title": "几何结果可被视图加载（OBJ）",
+      "ok": true,
+      "detail": "对象文件 model.obj，3792 面，翼展 12.5 m",
+      "evidence": {
+        "envelope": {
+          "length": 9.0464,
+          "span": 12.5,
+          "height": 2.475
+        }
+      }
+    },
+    {
+      "no": 5,
+      "title": "保存→重开：revision/参数/几何摘要完全一致",
+      "ok": true,
+      "detail": "rev=2",
+      "evidence": {
+        "stats_equal": true
+      }
+    },
+    {
+      "no": 6,
+      "title": "错误可控：非法值拦截 / 任务可取消 / 损坏可恢复",
+      "ok": true,
+      "detail": "非法值=E_PARAM_RANGE 取消后=canceled 恢复=True",
+      "evidence": {
+        "recover_failed": false
+      }
+    },
+    {
+      "no": 7,
+      "title": "无 OpenVSP 环境可完整跑通（降级模式）",
+      "ok": true,
+      "detail": "后端=analytic-preview Python=3.9.13",
+      "evidence": {}
+    }
+  ]
+}

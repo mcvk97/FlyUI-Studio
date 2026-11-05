@@ -1,0 +1,30 @@
+VERSION=0.2.0
+CODENAME=参数化（M2）
+STATUS=开发中（M2 收尾 · M3 待启动）
+DATE=2026-11-04
+BUILD=2
+
+PRODUCT=FlyUI Studio
+DESC=中文界面飞行器构型设计工作台
+
+HOST_PYTHON=3.13.14
+KERNEL_PYTHON=3.9.13
+PYSIDE6=6.10.3（开发机）
+VTK=未装（3D 视口复验受限）
+BACKEND=analytic-preview | openvsp
+OPENVSP=3.42.3（独立进程接入）
+
+KERNEL_ACCEPTANCE=7/7
+M1_ACCEPTANCE=7/7
+M2_ACCEPTANCE=15/15
+DEMO=11/11
+IPC=进程管道 + JSON 行协议
+CRASH_RECOVERY=自动重启，实测 697 ms（限值 30000 ms）
+
+M2_SCOPE=参数元信息补全 / 质量属性录入 / 硬联动 / 越界与穿模粗判 / 复制 / 撤销重做 / 空白模板与另存为 / 授权骨架
+LICENSE=仅骨架（端口 + 分发器判定 + 开关 + 台账），无 Ed25519 验签（V1.1）
+MASS_PROP=体积形心 + 均质惯量，逐部件密度，未含内部结构
+INTERFERENCE=包围盒（AABB）粗判，M3 换表面采样
+
+VERIFIED_ON=Windows 11 / Python 3.13.14 宿主 + 3.9.13 内核 / OpenVSP 3.42.3
+NOTE=几何后端仍默认解析预览；内核模式需 --backend openvsp

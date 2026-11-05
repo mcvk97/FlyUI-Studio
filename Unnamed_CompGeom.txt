@@ -1,0 +1,12 @@
+...Comp Geom...
+1 Num Comps
+1 Total Num Meshes
+608 Total Num Tris
+
+Theo_Area   Wet_Area   Theo_Vol    Wet_Vol  Name
+  230.537    230.537    144.023    144.023  FuselageGeom   
+-------------------------------------------------
+  230.537    230.537    144.023    144.023  Totals         
+
+Tag_Theo_Area   Tag_Wet_Area    Tag_Name
+      230.537        230.537    FuselageGeom_S_Surf0

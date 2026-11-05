@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FlyUI Studio · 项目进度台</title>
+<style>
+:root{
+  --bg:#0a0e13; --panel:#111922; --card:#151e28;
+  --line:#22303f; --line2:#1a242f;
+  --tx:#e8eef6; --tx2:#9dadc0; --tx3:#65788c;
+  --mint:#2fd6b4; --blue:#4aa8ff; --red:#ff6b6b; --amber:#f5b942;
+  --mono:"Cascadia Mono",Consolas,"SF Mono",monospace;
+  --sans:-apple-system,"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{
+  background:linear-gradient(#0a0e13,#080b10);
+  color:var(--tx);font-family:var(--sans);font-size:14px;line-height:1.5;
+  -webkit-font-smoothing:antialiased;
+}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.wrap{max-width:1400px;margin:0 auto;padding:0 26px}
+
+/* 顶栏 */
+.top{height:54px;display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--line);background:rgba(10,14,19,.9);position:sticky;top:0;z-index:20;backdrop-filter:blur(10px)}
+.logo{display:flex;align-items:center;gap:9px;font-weight:650;font-size:14.5px}
+.logo i{width:24px;height:24px;border-radius:6px;display:grid;place-items:center;background:linear-gradient(140deg,var(--mint),#1e8f9c);color:#04120f;font-style:normal;font-weight:800;font-size:12px}
+.ver{font-family:var(--mono);font-size:11.5px;color:var(--tx3);border:1px solid var(--line);border-radius:5px;padding:2px 7px}
+.st{font-size:12.5px;color:var(--tx2);display:flex;align-items:center;gap:6px}
+.st b{color:var(--blue);font-weight:600}
+.st i{width:6px;height:6px;border-radius:99px;background:var(--blue);box-shadow:0 0 8px var(--blue);font-style:normal}
+.warnchip{font-size:11.5px;color:var(--amber);background:rgba(245,185,66,.1);border:1px solid rgba(245,185,66,.3);border-radius:5px;padding:2px 8px;font-family:var(--mono)}
+.date{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--tx3)}
+
+/* 阶段条 */
+.stages{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin:18px 0 0}
+@media(max-width:900px){.stages{grid-template-columns:repeat(3,1fr)}}
+.stg{background:var(--card);border:1px solid var(--line2);border-radius:9px;padding:11px 13px 10px;position:relative;overflow:hidden}
+.stg .h{display:flex;align-items:baseline;gap:7px}
+.stg .id{font-family:var(--mono);font-size:10.5px;color:var(--tx3)}
+.stg .nm{font-size:13px;font-weight:600}
+.stg .wk{margin-left:auto;font-family:var(--mono);font-size:10px;color:var(--tx3)}
+.stg .ss{font-size:11px;color:var(--tx3);margin-top:2px;line-height:1.4}
+.stg .fill{height:2px;background:#1d2836;border-radius:99px;margin-top:9px;overflow:hidden}
+.stg .fill i{display:block;height:100%;border-radius:99px}
+.stg.done{border-color:rgba(47,214,180,.28);background:linear-gradient(160deg,rgba(47,214,180,.085),var(--card) 65%)}
+.stg.done .nm{color:var(--mint)} .stg.done .fill i{background:var(--mint)} .stg.done .ss{color:rgba(47,214,180,.75)}
+.stg.part{border-color:rgba(245,185,66,.34);background:linear-gradient(160deg,rgba(245,185,66,.085),var(--card) 65%)}
+.stg.part .nm{color:var(--amber)} .stg.part .fill i{background:var(--amber)} .stg.part .ss{color:rgba(245,185,66,.8)}
+.stg.active{border-color:rgba(74,168,255,.4);background:linear-gradient(160deg,rgba(74,168,255,.11),var(--card) 65%);box-shadow:0 0 0 1px rgba(74,168,255,.12)}
+.stg.active .nm{color:var(--blue)} .stg.active .ss{color:rgba(74,168,255,.8)} .stg.active .fill i{background:var(--blue)}
+.stg.pending .fill i{background:#344253}
+.stg .add{color:var(--amber)}
+
+/* 主体 */
+.main{display:grid;grid-template-columns:1.45fr 1fr;gap:18px;margin-top:16px;align-items:start}
+@media(max-width:960px){.main{grid-template-columns:1fr}}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:11px;overflow:hidden}
+.bh{display:flex;align-items:center;gap:9px;padding:12px 16px 10px;font-size:13px;font-weight:600;border-bottom:1px solid var(--line2)}
+.bh .n{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--tx3);font-weight:400}
+
+/* 任务行 */
+.trow{display:grid;grid-template-columns:8px 1fr auto auto auto;gap:9px;align-items:center;padding:9px 16px;border-bottom:1px solid var(--line2);font-size:13.5px;transition:background .15s}
+.trow:last-child{border-bottom:none}
+.trow:hover{background:rgba(255,255,255,.022)}
+.trow .d{width:7px;height:7px;border-radius:99px;background:#3a4a5c}
+.trow.s-done .d{background:var(--mint)}
+.trow .nm{color:var(--tx);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.trow .id{font-family:var(--mono);font-size:11px;color:var(--tx3)}
+.pri{font-family:var(--mono);font-size:10px;padding:1px 5px;border-radius:3px;white-space:nowrap}
+.pri.p0{color:#ffb4a2;background:rgba(255,120,90,.1);border:1px solid rgba(255,140,110,.28)}
+.pri.p1{color:var(--tx3);background:rgba(255,255,255,.03);border:1px solid var(--line)}
+.who{font-size:10.5px;padding:1px 6px;border-radius:4px;font-family:var(--mono);white-space:nowrap}
+.who.me{color:var(--mint);background:rgba(47,214,180,.1);border:1px solid rgba(47,214,180,.24)}
+.who.you{color:var(--amber);background:rgba(245,185,66,.1);border:1px solid rgba(245,185,66,.24)}
+
+/* 待处理 */
+.prow{display:grid;grid-template-columns:8px 1fr auto auto;gap:9px;align-items:center;padding:9px 16px;border-bottom:1px solid var(--line2)}
+.prow:last-child{border-bottom:none}
+.prow:hover{background:rgba(255,255,255,.022)}
+.prow .d{width:7px;height:7px;border-radius:99px}
+.prow.you .d{background:var(--amber)} .prow.me .d{background:var(--mint)}
+.prow .tx{font-size:13px;color:var(--tx);line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.prow .sub{font-size:10.5px;color:var(--tx3);font-family:var(--mono);white-space:nowrap}
+.prow .u{font-size:10.5px;color:var(--tx3);font-family:var(--mono);white-space:nowrap;min-width:30px;text-align:right}
+.prow .u.hot{color:var(--red)}
+.group-h{padding:8px 16px 6px;font-size:10.5px;letter-spacing:.8px;color:var(--tx3);font-family:var(--mono);background:rgba(255,255,255,.018)}
+
+/* 需求覆盖 */
+.cov-h{display:flex;align-items:baseline;gap:10px;margin:18px 0 9px;font-size:13px;font-weight:600}
+.cov-h b{font-family:var(--mono);font-size:15px;color:var(--amber)}
+.cov-h span:last-child{font-size:11.5px;color:var(--tx3);font-weight:400;margin-left:4px}
+.cov{display:grid;grid-template-columns:repeat(8,1fr);gap:7px}
+@media(max-width:1100px){.cov{grid-template-columns:repeat(4,1fr)}}
+@media(max-width:640px){.cov{grid-template-columns:repeat(2,1fr)}}
+.cv{background:var(--card);border:1px solid var(--line2);border-radius:8px;padding:9px 10px 8px}
+.cv .t{display:flex;align-items:baseline;justify-content:space-between;gap:5px}
+.cv .n{font-size:11.5px;color:var(--tx2);white-space:nowrap}
+.cv .p{font-family:var(--mono);font-size:12.5px;font-weight:600}
+.cv .b{height:3px;background:#1d2836;border-radius:99px;margin-top:7px;overflow:hidden}
+.cv .b i{display:block;height:100%;border-radius:99px}
+.cv .c{font-family:var(--mono);font-size:10px;color:var(--tx3);margin-top:4px}
+.cv.new{border-color:rgba(74,168,255,.3);background:linear-gradient(160deg,rgba(74,168,255,.06),var(--card) 60%)}
+
+/* 折叠 */
+details{margin-top:12px;border:1px solid var(--line2);border-radius:9px;background:rgba(255,255,255,.014)}
+details summary{cursor:pointer;padding:11px 16px;font-size:12.5px;color:var(--tx2);list-style:none;display:flex;align-items:center;gap:9px}
+details summary::-webkit-details-marker{display:none}
+details summary::before{content:"▸";color:var(--tx3);font-size:10px;transition:.2s}
+details[open] summary::before{transform:rotate(90deg)}
+details summary:hover{color:var(--tx)}
+details summary .cnt{margin-left:auto;font-family:var(--mono);font-size:10.5px;color:var(--tx3)}
+details .inner{padding:12px 16px 14px;border-top:1px solid var(--line2)}
+.mini{width:100%;border-collapse:collapse;font-size:12.5px}
+.mini td{padding:7px 10px;border-bottom:1px solid var(--line2);color:var(--tx2);vertical-align:top}
+.mini tr:last-child td{border-bottom:none}
+.mini td:first-child{font-family:var(--mono);font-size:10.5px;color:var(--tx3);white-space:nowrap;width:70px}
+.mini .tt{color:var(--tx);font-weight:500}
+.lv{font-family:var(--mono);font-size:10px;padding:1px 6px;border-radius:4px}
+.lv.h{color:#ff9b9b;background:rgba(255,107,107,.12);border:1px solid rgba(255,107,107,.3)}
+.lv.m{color:#f7cd7a;background:rgba(245,185,66,.1);border:1px solid rgba(245,185,66,.26)}
+.lv.l{color:var(--tx3);background:rgba(255,255,255,.04);border:1px solid var(--line)}
+.conf{display:grid;grid-template-columns:26px 1fr;gap:10px;padding:9px 0;border-bottom:1px solid var(--line2);font-size:12.5px}
+.conf:last-child{border-bottom:none}
+.conf .no{font-family:var(--mono);font-size:11px;color:var(--red)}
+.conf .ct{color:var(--tx);line-height:1.5}
+.conf .cd{color:var(--tx3);font-size:11.5px;margin-top:2px}
+.arch{display:flex;gap:7px;flex-wrap:wrap}
+.arch span{font-size:11.5px;padding:6px 11px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--tx2)}
+.arch span b{color:var(--tx);font-weight:600}
+.note{font-size:11.5px;color:var(--tx3);margin-top:12px;line-height:1.7}
+footer{margin-top:20px;padding:14px 0 28px;border-top:1px solid var(--line2);display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:11px;color:var(--tx3)}
+</style>
+</head>
+<body>
+
+<!-- ═══════ 数据区：只改这里 ═══════ -->
+<script>
+const D = {
+  ver:"v0.2.0", reqVer:"需求书 v1.3", updated:"2026-11-04",
+
+  stages:[
+    {id:"M0", name:"技术验证", weeks:3,  pct:100, status:"done",   label:"已交付 · 13 项通过"},
+    {id:"M1", name:"界面骨架", weeks:3,  pct:100, status:"done",   label:"已交付 · 含 IPC 与崩溃恢复"},
+    {id:"M2", name:"参数化",   weeks:7,  pct:100, status:"done",   label:"已交付 · 验收 15/15 · 界面 12/12", add:true},
+    {id:"M3", name:"几何校验", weeks:3,  pct:0,   status:"active", label:"下一阶段 · 23 条需求"},
+    {id:"M4", name:"报告生成", weeks:3,  pct:0,   status:"pending",label:"未开始 · 11 条需求"},
+    {id:"M5", name:"收口交付", weeks:3,  pct:0,   status:"pending",label:"未开始 · 须含授权验收"}
+  ],
+
+  current:[
+    {id:"M3-01", t:"基础几何量与 MassProp 对照", s:"todo", pri:"P0", who:"me",  note:"本轮已算出质量/惯量，尚未与 OpenVSP MassProp 比对（ACC-01 / R12-TV-11）"},
+    {id:"M3-02", t:"间距检测换表面采样",         s:"todo", pri:"P0", who:"me",  note:"DR-03：AABB 粗筛 + 2000 点采样，替掉当前纯包围盒"},
+    {id:"M3-03", t:"参数合理性规则库",           s:"todo", pri:"P0", who:"me",  note:"错误/警告/提示三级 + 每条给依据来源"},
+    {id:"M3-04", t:"连接关系界面编辑",           s:"todo", pri:"P0", who:"me",  note:"当前只有命令层与模板预置，界面无入口"},
+    {id:"M2-R2", t:"内核翼型映射",               s:"todo", pri:"P1", who:"me",  note:"选 NACA 4412 只对解析后端生效，内核仍按默认翼型（重建时有 warning）"},
+    {id:"M2-R3", t:"默认模板尾翼力臂复核",       s:"todo", pri:"P1", who:"you", note:"平尾后缘伸出机尾 0.22 m、垂尾 0.57 m；数值由你定"}
+  ],
+
+  doneCount:25,
+  done:[
+    {id:"M0", t:"16 项技术验证完成", note:"13 通过 / 1 条件通过 / 1 需关注"},
+    {id:"M0", t:"参数映射全扫 1501 个", note:"1496 可写，19 个写了就坏已拉黑"},
+    {id:"M0", t:"性能实测全部达标", note:"重建 6.4 ms、渲染 120 fps、中文 PDF 1.2 s"},
+    {id:"M1", t:"五层架构 + 42 条命令", note:"命令、引擎、异步任务、事件全通"},
+    {id:"M1", t:"3D 视口", note:"28/28 交互实测，剖切可看内腔"},
+    {id:"M1", t:"部件树与单件预览", note:"短舱 2/4 上限自动置灰"},
+    {id:"M1", t:"参数面板与即时重建", note:"改参到重建 4 ms，非法值回滚"},
+    {id:"M1", t:"算例存档读写", note:"重开数值一致"},
+    {id:"M1", t:"Windows 可执行包", note:"305 MB，自检 33/33"},
+    {id:"M1", t:"内核进程隔离（IPC）", note:"宿主 3.13 + 内核 3.9，管道 JSON 行协议"},
+    {id:"M1", t:"崩溃自动恢复", note:"强杀内核后 697 ms 自愈"},
+    {id:"M2", t:"参数元信息补全 49 个", note:"中文名/单位/范围/说明/影响/分组，零缺口"},
+    {id:"M2", t:"质量属性录入", note:"6 种材料 + 密度覆盖 + 面质量口径，默认值明确标识"},
+    {id:"M2", t:"硬联动", note:"机长→机翼/尾翼/短舱纵向按比例跟随，改动全进台账"},
+    {id:"M2", t:"越界与穿模粗判", note:"包围盒 + 结构连接白名单，3D/树/列表三处标红"},
+    {id:"M2", t:"复制与撤销重做", note:"快照式 50 步，Ctrl+Z 顺序正确"},
+    {id:"M2", t:"空白模板与另存为", note:"目录结构与已有产物一并复制"},
+    {id:"M2", t:"授权骨架", note:"端口 + 分发器唯一判定 + E_LICENSE_REQUIRED + 台账"},
+    {id:"M2", t:"M2 验收 15/15", note:"另 M1 回归 7/7、内核 7/7、无界面 11/11"},
+    {id:"M2", t:"界面实测 33/33 与 12/12", note:"真窗口验参数面板/标红/撤销，修掉 4 个界面缺陷"},
+    {id:"M2", t:"项目进度台", note:"本页，每次更新覆盖网盘同名文件"}
+  ],
+
+  pending:[
+    {who:"you", t:"默认模板尾翼力臂是否调整", sub:"M2-R3 · 平尾伸出机尾 0.22 m", u:"本周", hot:true},
+    {who:"you", t:"版本档位定三档（免费/专业/企业）", sub:"Q-14", u:"本周"},
+    {who:"you", t:"性能基线：独显，主包 ≤1.5 GB", sub:"Q-08", u:"本周"},
+    {who:"you", t:"STEP 口径改「可缝合曲面片」", sub:"D-C", u:"本周"},
+    {who:"you", t:"短舱头尾收缩比降级", sub:"D-D", u:"本周"},
+    {who:"you", t:"在 CAD 里打开 STEP 验缝合", sub:"B-04 人工验证", u:"本周"},
+    {who:"me",  t:"内核翼型映射", sub:"M2-R2", u:"我的"},
+    {who:"me",  t:"裁安装包 1.28 → 1.1 GB", sub:"NFR-10", u:"我的"},
+    {who:"me",  t:"补技术栈 ADR", sub:"Q-15 前置", u:"我的"}
+  ],
+
+  modules:[
+    {code:"项目管理", d:2,  h:4, n:8},
+    {code:"参数建模", d:10, h:3, n:14},
+    {code:"3D 视图",  d:4,  h:1, n:10},
+    {code:"几何校验", d:0,  h:0, n:23},
+    {code:"报告生成", d:0,  h:0, n:11},
+    {code:"导出",     d:0,  h:0, n:6},
+    {code:"设置环境", d:1,  h:2, n:7},
+    {code:"授权分级", d:5,  h:1, n:6, isNew:true}
+  ],
+
+  conflicts:[
+    {t:"FR-LIC-04 验签是 P0，本轮只做了骨架", d:"按 Q-15 选 A 先落地端口与开关，Ed25519 验签未做。后果：AC-12 第②项（篡改 payload 转只读）目前判不了，必须在 M5 前补上。"},
+    {t:"需求书目录结构写 model.json，实现落盘 case.json", d:"沿用 M1 未改名。M4 报告与 AC-03「三方数值一致」都要引用这个文件，建议在写报告前统一措辞。"},
+    {t:"FR-LIC-01 指定在 host/bootstrap.py 注入，但该文件不存在", d:"实际装配点在 app/engine.py。要么改需求措辞，要么补这个文件。"},
+    {t:"M5 验收写「AC-01~AC-11 全部」，未含 AC-12 / AC-13", d:"FR-LIC 是 P0，但验收门槛没跟着改，授权验收没有归属阶段。"},
+    {t:"M1 交付物含 IPC 与崩溃恢复，v0.1.1 未含", d:"已作为 M1 遗留并入 M2 完成，未改写已完成结论。"}
+  ],
+
+  risks:[
+    {lv:"h", t:"授权无验签，AC-12 第②项目前不满足", a:"M5 前引入 Ed25519（客户端只持公钥），一并补设备指纹与宽限期"},
+    {lv:"h", t:"安装包 1.28 GB 距 1.5 GB 上限剩 220 MB", a:"M5 前裁至 1.1 GB"},
+    {lv:"m", t:"内核后端未映射翼型", a:"选 NACA 4412 只对解析预览生效；M3 接内核翼型或翼型文件"},
+    {lv:"m", t:"穿模为包围盒粗判，大后掠/大上反会误报", a:"界面已标注粗判；M3 换 DR-03 表面采样"},
+    {lv:"m", t:"默认模板尾翼力臂与机长不匹配", a:"平尾伸出 0.22 m、垂尾 0.57 m；现以提示暴露，数值待你确认"},
+    {lv:"m", t:"STEP 曲面片下游可能不认", a:"等 CAD 人工验证回填"},
+    {lv:"m", t:"Python 3.9 已停止维护", a:"宿主 3.12 + 内核 3.9 双进程"},
+    {lv:"m", t:"只在单台 Win11 验证过", a:"M5 前补 5 机闭环（AC-10）"},
+    {lv:"m", t:"报告级 TeX 未验证（仅 2 页样例）", a:"M4 前用真实长文复测"},
+    {lv:"m", t:"代码签名证书需提前采购（NFR-14 新增）", a:"有采购与审核周期，M5 前 4 周启动"}
+  ]
+};
+</script>
+
+<!-- ═══════ 顶栏 ═══════ -->
+<div class="top">
+  <div class="wrap" style="display:flex;align-items:center;gap:12px;width:100%">
+    <div class="logo"><i>F</i>FlyUI Studio</div>
+    <span class="ver" id="ver"></span>
+    <span class="st"><i></i><b>M2 已交付</b>，M3 待启动</span>
+    <span class="warnchip">计划 22 周（原 20）</span>
+    <span class="date" id="date"></span>
+  </div>
+</div>
+
+<div class="wrap">
+  <div class="stages" id="stages"></div>
+
+  <div class="main">
+    <div class="box">
+      <div class="bh">当前阶段 · M3 首批 + M2 遗留<span class="n" id="curCnt"></span></div>
+      <div id="curList"></div>
+      <details style="margin:0;border:none;border-radius:0;border-top:1px solid var(--line2);background:none">
+        <summary>已完成 <span id="doneCnt"></span> 项（M0 + M1 + M2）</summary>
+        <div class="inner" style="border-top:none;padding:0">
+          <table class="mini" id="doneTable"></table>
+        </div>
+      </details>
+    </div>
+
+    <div class="box">
+      <div class="bh">待处理<span class="n" id="pendCnt"></span></div>
+      <div id="pendList"></div>
+    </div>
+  </div>
+
+  <div class="cov-h">
+    <span>需求覆盖</span><b id="covPct">—</b><span id="covSub"></span>
+  </div>
+  <div class="cov" id="cov"></div>
+
+  <details>
+    <summary>需求书 v1.3 与现状的口径差异<span class="cnt" id="confCnt"></span></summary>
+    <div class="inner" id="confList"></div>
+  </details>
+
+  <details>
+    <summary>风险登记<span class="cnt" id="riskCnt"></span></summary>
+    <div class="inner"><table class="mini" id="riskTable"></table></div>
+  </details>
+
+  <details>
+    <summary>项目架构（五层）</summary>
+    <div class="inner">
+      <div class="arch">
+        <span><b>宿主层</b> 界面 · 3D 视口</span>
+        <span><b>应用层</b> 命令 · 分发器（授权与撤销的唯一入口）</span>
+        <span><b>领域层</b> 算例模型 · 质量属性 · 干涉粗判（零 IO）</span>
+        <span><b>基础设施层</b> 存档 · 网格 · 许可实现</span>
+        <span><b>内核层</b> OpenVSP 3.42.3（独立进程）</span>
+      </div>
+      <div class="note">改一个参数：面板 → 应用层校验派发（授权判定 + 撤销快照）→ 领域层校验与硬联动 → 重建（解析 9 ms / 内核 0.5 s）→ 质量属性与穿模粗判 → 视口刷新 → 存档落盘。授权判定只在分发器一处，业务代码不写 <span class="mono">if license</span>。</div>
+    </div>
+  </details>
+
+  <footer>
+    <span>依据 <span id="reqVer"></span> · 更新 <span id="footDate"></span> · 改本文件顶部数据块即可</span>
+    <span class="mono" id="footVer"></span>
+  </footer>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const pct = n => Math.round(n * 100);
+
+$('#ver').textContent = D.ver;
+$('#date').textContent = '更新 ' + D.updated;
+$('#footDate').textContent = D.updated;
+$('#footVer').textContent = D.ver;
+$('#reqVer').textContent = D.reqVer;
+
+/* 阶段条 */
+$('#stages').innerHTML = D.stages.map(s => `
+  <div class="stg ${s.status}">
+    <div class="h"><span class="id">${s.id}</span><span class="nm">${s.name}</span>
+      <span class="wk ${s.add ? 'add' : ''}">${s.weeks} 周</span></div>
+    <div class="ss">${s.label}</div>
+    <div class="fill"><i style="width:${s.pct}%"></i></div>
+  </div>`).join('');
+
+/* 当前阶段 */
+$('#curCnt').textContent = D.current.length + ' 项';
+$('#curList').innerHTML = D.current.map(t => `
+  <div class="trow ${t.s === 'done' ? 's-done' : ''}" title="${t.note}">
+    <span class="d"></span>
+    <span class="nm">${t.t}</span>
+    <span class="id">${t.id}</span>
+    <span class="pri ${t.pri === 'P0' ? 'p0' : 'p1'}">${t.pri}</span>
+    <span class="who ${t.who === 'you' ? 'you' : 'me'}">${t.who === 'you' ? '你' : '我'}</span>
+  </div>`).join('');
+
+/* 已完成 */
+$('#doneCnt').textContent = D.doneCount;
+$('#doneTable').innerHTML = D.done.map(t => `
+  <tr><td>${t.id}</td><td><span class="tt">${t.t}</span>　<span style="color:var(--tx3)">${t.note}</span></td></tr>`).join('');
+
+/* 待处理 */
+$('#pendCnt').textContent = D.pending.length + ' 项';
+const you = D.pending.filter(p => p.who === 'you');
+const me  = D.pending.filter(p => p.who === 'me');
+const prow = p => `<div class="prow ${p.who}" title="${p.sub}">
+    <span class="d"></span>
+    <span class="tx">${p.t}</span>
+    <span class="sub">${p.sub.split(' · ')[0]}</span>
+    <span class="u ${p.hot ? 'hot' : ''}">${p.u}</span>
+  </div>`;
+$('#pendList').innerHTML =
+  `<div class="group-h">等你 · ${you.length} 项</div>` + you.map(prow).join('') +
+  `<div class="group-h">我来办 · ${me.length} 项</div>` + me.map(prow).join('');
+
+/* 需求覆盖 */
+const total = D.modules.reduce((a, m) => a + m.n, 0);
+const score = D.modules.reduce((a, m) => a + m.d + m.h * 0.5, 0);
+const cD = D.modules.reduce((a, m) => a + m.d, 0);
+const cH = D.modules.reduce((a, m) => a + m.h, 0);
+$('#covPct').textContent = pct(score / total) + '%';
+$('#covSub').textContent = `共 ${total} 条 · 已完成 ${cD} · 部分 ${cH} · 未做 ${total - cD - cH}`;
+$('#cov').innerHTML = D.modules.map(m => {
+  const r = (m.d + m.h * 0.5) / m.n;
+  const col = r >= .8 ? 'var(--mint)' : r > 0 ? 'var(--amber)' : '#344253';
+  return `<div class="cv ${m.isNew ? 'new' : ''}">
+    <div class="t"><span class="n">${m.code}</span><span class="p" style="color:${col}">${pct(r)}%</span></div>
+    <div class="b"><i style="width:${pct(r)}%;background:${col}"></i></div>
+    <div class="c">${m.d}/${m.n} 条${m.isNew ? ' · v1.3 新增' : ''}</div>
+  </div>`;
+}).join('');
+
+/* 口径差异 */
+$('#confCnt').textContent = D.conflicts.length + ' 处';
+$('#confList').innerHTML = D.conflicts.map((c, i) => `
+  <div class="conf"><div class="no">0${i + 1}</div>
+    <div><div class="ct">${c.t}</div><div class="cd">${c.d}</div></div></div>`).join('');
+
+/* 风险 */
+$('#riskCnt').textContent = D.risks.length + ' 项';
+const lvName = { h:'高', m:'中', l:'低' };
+$('#riskTable').innerHTML = D.risks.map(r => `
+  <tr><td><span class="lv ${r.lv}">${lvName[r.lv]}</span></td>
+  <td><span class="tt">${r.t}</span><br><span style="color:var(--tx3);font-size:11.5px">${r.a}</span></td></tr>`).join('');
+</script>
+</body>
+</html>
