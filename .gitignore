@@ -22,6 +22,17 @@ validation/*.igs
 validation/*.obj
 validation/*.vsp3
 
+# ---- 验收产物（每次跑都变，只作本地留档）----
+src/v0.2/acceptance_*.json
+src/v0.2/flyui/shots/*.png
+
+# ---- OpenVSP 直接导出的临时结果 ----
+Unnamed_CompGeom.*
+src/v0.2/flyui/tools/probe_result.json
+
+# ---- 技术验证（M0 已完成，脚本已被 infra/kernel 取代，仅本地留档）----
+spike/
+
 # ---- Python ----
 __pycache__/
 *.pyc

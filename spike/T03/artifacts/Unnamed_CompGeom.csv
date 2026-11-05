@@ -1,9 +1,0 @@
-Name, Theo_Area, Wet_Area, Theo_Vol, Wet_Vol
-fuselage,101.778822,101.612110,60.825155,60.766368
-wing,14.665495,8.227677,0.489455,0.274780
-Totals,116.444317,109.839787,61.314610,61.041148
-
-Tag_Name, Tag_Theo_Area, Tag_Wet_Area
-fuselage_S_Surf0,101.778822,101.612110
-wing_S_Surf0,7.332748,4.113838
-wing_S_Surf1,7.332748,4.113838
