@@ -18,6 +18,7 @@ PROTO_VERSION = 1
 # ---- 命令字 ----
 CMD_PING = "ping"          # 握手：确认内核活着、版本对得上
 CMD_BUILD = "build"        # 建模 + 分析 + 导出网格
+CMD_MASSPROP = "massprop"  # 建模 + MassProp（质量/惯量对照，ACC-01）
 CMD_SHUTDOWN = "shutdown"  # 主动退出（正常关闭时用）
 
 # ---- 错误码 ----

@@ -34,8 +34,9 @@ body{
 .date{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--tx3)}
 
 /* 阶段条 */
-.stages{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin:18px 0 0}
-@media(max-width:900px){.stages{grid-template-columns:repeat(3,1fr)}}
+.stages{display:grid;grid-template-columns:repeat(7,1fr);gap:8px;margin:18px 0 0}
+@media(max-width:1100px){.stages{grid-template-columns:repeat(4,1fr)}}
+@media(max-width:640px){.stages{grid-template-columns:repeat(2,1fr)}}
 .stg{background:var(--card);border:1px solid var(--line2);border-radius:9px;padding:11px 13px 10px;position:relative;overflow:hidden}
 .stg .h{display:flex;align-items:baseline;gap:7px}
 .stg .id{font-family:var(--mono);font-size:10.5px;color:var(--tx3)}
@@ -138,27 +139,29 @@ footer{margin-top:20px;padding:14px 0 28px;border-top:1px solid var(--line2);dis
 <!-- ═══════ 数据区：只改这里 ═══════ -->
 <script>
 const D = {
-  ver:"v0.2.0", reqVer:"需求书 v1.3", updated:"2026-11-04",
+  ver:"v0.2.2", reqVer:"需求书 v1.3", updated:"2026-11-05",
 
   stages:[
     {id:"M0", name:"技术验证", weeks:3,  pct:100, status:"done",   label:"已交付 · 13 项通过"},
     {id:"M1", name:"界面骨架", weeks:3,  pct:100, status:"done",   label:"已交付 · 含 IPC 与崩溃恢复"},
     {id:"M2", name:"参数化",   weeks:7,  pct:100, status:"done",   label:"已交付 · 验收 15/15 · 界面 12/12", add:true},
-    {id:"M3", name:"几何校验", weeks:3,  pct:0,   status:"active", label:"下一阶段 · 23 条需求"},
+    {id:"M3", name:"几何校验", weeks:3,  pct:65,  status:"active", label:"包1+2 已交付 · 18/18 · 界面后置"},
+    {id:"M3.5", name:"映射对齐", weeks:2, pct:65, status:"active", label:"7/10 交付 · 翼面几何全对"},
     {id:"M4", name:"报告生成", weeks:3,  pct:0,   status:"pending",label:"未开始 · 11 条需求"},
     {id:"M5", name:"收口交付", weeks:3,  pct:0,   status:"pending",label:"未开始 · 须含授权验收"}
   ],
 
   current:[
-    {id:"M3-01", t:"基础几何量与 MassProp 对照", s:"todo", pri:"P0", who:"me",  note:"本轮已算出质量/惯量，尚未与 OpenVSP MassProp 比对（ACC-01 / R12-TV-11）"},
-    {id:"M3-02", t:"间距检测换表面采样",         s:"todo", pri:"P0", who:"me",  note:"DR-03：AABB 粗筛 + 2000 点采样，替掉当前纯包围盒"},
-    {id:"M3-03", t:"参数合理性规则库",           s:"todo", pri:"P0", who:"me",  note:"错误/警告/提示三级 + 每条给依据来源"},
-    {id:"M3-04", t:"连接关系界面编辑",           s:"todo", pri:"P0", who:"me",  note:"当前只有命令层与模板预置，界面无入口"},
-    {id:"M2-R2", t:"内核翼型映射",               s:"todo", pri:"P1", who:"me",  note:"选 NACA 4412 只对解析后端生效，内核仍按默认翼型（重建时有 warning）"},
-    {id:"M2-R3", t:"默认模板尾翼力臂复核",       s:"todo", pri:"P1", who:"you", note:"平尾后缘伸出机尾 0.22 m、垂尾 0.57 m；数值由你定"}
+    {id:"M3.5-06", t:"机身截面模型（形状+站位）",      s:"todo", pri:"P0", who:"me",  note:"对齐 ChangeXSecShape + XS_ELLIPSE/CIRCLE/ROUNDED_RECT/SUPER_ELLIPSE"},
+    {id:"M3.5-07", t:"翼型映射",                       s:"todo", pri:"P1", who:"me",  note:"ChangeXSecShape→XS_FILE_AIRFOIL 或四位翼型参数化弯度/厚度"},
+    {id:"M3.5-08", t:"质量属性改接 MassProp，删自研",  s:"todo", pri:"P0", who:"me",  note:"Total_Mass/Total_Ixx/逐件 Comp_*；重心由逐件 CGx 加权"},
+    {id:"M3.5-09", t:"间距改接 Clearance，删自研采样", s:"todo", pri:"P0", who:"me",  note:"ComputeMinClearanceDistance，逐对用 SetSetFlag 隔离（实测 0.05 m 场景返回 0.0500）"},
+    {id:"M3.5-10", t:"映射回归表 + 删除解析后端",      s:"todo", pri:"P0", who:"me",  note:"逐参数对账 ≤0.5%；删 build.py/massprop.py/spacing.py/analytic_backend.py"},
+    {id:"M3-05",   t:"校验面板四组表格",               s:"todo", pri:"P1", who:"me",  note:"E1，映射对位后做，避免把错的数显示得更清楚"},
+    {id:"M2-R3",   t:"默认模板尾翼力臂复核",           s:"todo", pri:"P1", who:"you", note:"平尾后缘伸出机尾 0.22 m、垂尾 0.57 m；数值由你定"}
   ],
 
-  doneCount:25,
+  doneCount:39,
   done:[
     {id:"M0", t:"16 项技术验证完成", note:"13 通过 / 1 条件通过 / 1 需关注"},
     {id:"M0", t:"参数映射全扫 1501 个", note:"1496 可写，19 个写了就坏已拉黑"},
@@ -180,16 +183,37 @@ const D = {
     {id:"M2", t:"授权骨架", note:"端口 + 分发器唯一判定 + E_LICENSE_REQUIRED + 台账"},
     {id:"M2", t:"M2 验收 15/15", note:"另 M1 回归 7/7、内核 7/7、无界面 11/11"},
     {id:"M2", t:"界面实测 33/33 与 12/12", note:"真窗口验参数面板/标红/撤销，修掉 4 个界面缺陷"},
-    {id:"M2", t:"项目进度台", note:"本页，每次更新覆盖网盘同名文件"}
+    {id:"M2", t:"项目进度台", note:"本页，每次更新覆盖网盘同名文件"},
+    {id:"M3", t:"基础几何量 A1–A5", note:"湿面积/封闭体积/包围盒/三角面与退化面/逐件明细"},
+    {id:"M3", t:"气动参考量 B3–B5", note:"S_ref 13.75 m²、MAC 1.283 m、AR 8.80、梢根比 0.562"},
+    {id:"M3", t:"DR-03 表面采样间距", note:"AABB 粗筛 + 2000 点，构造 0.05 m 间距误差 <0.1 mm"},
+    {id:"M3", t:"结构连接白名单闭环", note:"取消即报 X_OVERLAP，恢复后告警消失但间距仍记录（AC-11）"},
+    {id:"M3", t:"规则库 8 条 + 依据出处", note:"三级分级、可关闭、可改阈值，配置在 assets/rules"},
+    {id:"M3", t:"check_report.json 落盘", note:"模型哈希/方法标识/假设齐全，改参数后拒绝写出"},
+    {id:"M3", t:"内核 MassProp 通道", note:"逐件设密度取 Total_Mass/Ixx，质量偏差 0.04%"},
+    {id:"M3", t:"惯量算法解析解验证", note:"长方体 0.000000%、球体 −0.42%"},
+    {id:"M3", t:"M3 验收 18/18", note:"加内核项 19/20，Ixx 6.8% 超差（自研质量属性退场后消失）"},
+    {id:"M3.5", t:"参数可写性普查工具", note:"probe_xsec.py：写→Update→读，区分输入参数与派生量"},
+    {id:"M3.5", t:"翼面映射修正", note:"主翼 13.75 m²、平尾 3.69 m²，误差 0.0%；后掠/上反首次真正生效"},
+    {id:"M3.5", t:"梢根比可控（3 截面 2 段）", note:"段弦 1.6→1.25→0.9 连续，末段 Span 归零防虚增"},
+    {id:"M3.5", t:"OpenVSP 能力总表", note:"8 种几何 / 18 种分析；FUSELAGE 964 参数、WING 334，含官方描述与可写性"},
+    {id:"M3.5", t:"网盘上传改 Python PUT", note:"curl 拼预签名 URL 会断行导致 403；改 urllib 直发，已验证 200"},
+    {id:"M3.5", t:"切驱动组：翼面几何真正生效", note:"SetDriverGroup 后才能控根梢弦；主翼面积 13.75、MAC 1.2827、弦向 1.60 全对"},
+    {id:"M3.5", t:"机身截面形状 4 种", note:"椭圆/圆/圆角矩形/超椭圆，同宽高下体积 6.75~11.12 m³ 差异显著"},
+    {id:"M3.5", t:"翼型映射（NACA 四位）", note:"解析成 弯度/弯度位置/相对厚度；厚度 12→15% 体积 +25%"},
+    {id:"M3.5", t:"默认后端改 OpenVSP", note:"解析预览降为 CI 兜底；界面新增截面形状下拉自动生效"}
   ],
 
   pending:[
-    {who:"you", t:"默认模板尾翼力臂是否调整", sub:"M2-R3 · 平尾伸出机尾 0.22 m", u:"本周", hot:true},
+    {who:"you", t:"垂尾 2 倍面积要不要本轮修", sub:"M3.5-04 · 下半穿进机身", u:"本周", hot:true},
+    {who:"you", t:"默认模板尾翼力臂是否调整", sub:"M2-R3 · 平尾伸出机尾 0.22 m", u:"本周"},
     {who:"you", t:"版本档位定三档（免费/专业/企业）", sub:"Q-14", u:"本周"},
     {who:"you", t:"性能基线：独显，主包 ≤1.5 GB", sub:"Q-08", u:"本周"},
     {who:"you", t:"STEP 口径改「可缝合曲面片」", sub:"D-C", u:"本周"},
     {who:"you", t:"短舱头尾收缩比降级", sub:"D-D", u:"本周"},
     {who:"you", t:"在 CAD 里打开 STEP 验缝合", sub:"B-04 人工验证", u:"本周"},
+    {who:"me",  t:"映射对齐 10 项（M3.5）", sub:"M3.5 · 2/10 已交付", u:"我的"},
+    {who:"me",  t:"校验面板与连接编辑界面", sub:"M3 包 3，映射后置", u:"我的"},
     {who:"me",  t:"内核翼型映射", sub:"M2-R2", u:"我的"},
     {who:"me",  t:"裁安装包 1.28 → 1.1 GB", sub:"NFR-10", u:"我的"},
     {who:"me",  t:"补技术栈 ADR", sub:"Q-15 前置", u:"我的"}
@@ -199,7 +223,7 @@ const D = {
     {code:"项目管理", d:2,  h:4, n:8},
     {code:"参数建模", d:10, h:3, n:14},
     {code:"3D 视图",  d:4,  h:1, n:10},
-    {code:"几何校验", d:0,  h:0, n:23},
+    {code:"几何校验", d:15, h:3, n:23},
     {code:"报告生成", d:0,  h:0, n:11},
     {code:"导出",     d:0,  h:0, n:6},
     {code:"设置环境", d:1,  h:2, n:7},
@@ -207,6 +231,9 @@ const D = {
   ],
 
   conflicts:[
+    {t:"参数映射一直不准确，M3.5 才暴露", d:"机翼投影面积只有应有值的 40%（5.57 / 13.75 m²）。根因：SplitWingXSec 产生 3 段、末段弦长保持默认；后掠/上反写的是 InLE*，都是派生量，Update 后被算回，从未生效。M2 验收只验\"写进去读回一致\"，没验\"建出来的尺寸等于用户填的数\"。"},
+    {t:"自研几何算法全线退场（用户已定）", d:"定位改为 OpenVSP 的参数前端：删 build.py（430 行）、massprop.py（185 行）、spacing.py（200 行）、analytic_backend.py。替代物已实测：CompGeom（Theo/Wet 两套口径）、MassProp（逐件密度+CGx）、ComputeMinClearanceDistance（0.05 m 场景返回 0.0500，3 ms）。"},
+    {t:"垂尾面积/体积是应有值的 2 倍", d:"TotalSpan = 2×height，转 90° 后上下各一份，下半穿进机身；实测面积 3.2 对 1.6。确认前垂尾质量不可信。"},
     {t:"FR-LIC-04 验签是 P0，本轮只做了骨架", d:"按 Q-15 选 A 先落地端口与开关，Ed25519 验签未做。后果：AC-12 第②项（篡改 payload 转只读）目前判不了，必须在 M5 前补上。"},
     {t:"需求书目录结构写 model.json，实现落盘 case.json", d:"沿用 M1 未改名。M4 报告与 AC-03「三方数值一致」都要引用这个文件，建议在写报告前统一措辞。"},
     {t:"FR-LIC-01 指定在 host/bootstrap.py 注入，但该文件不存在", d:"实际装配点在 app/engine.py。要么改需求措辞，要么补这个文件。"},
@@ -215,10 +242,11 @@ const D = {
   ],
 
   risks:[
+    {lv:"h", t:"参数映射未完成校准（梢根比/机身截面/翼型）", a:"M3.5-03/06/07：Taper、Tip_Chord 是派生量，梢根比暂时控不了；机身截面形状、翼型均未映射"},
+    {lv:"h", t:"垂尾面积与体积是应有值的 2 倍", a:"M3.5-04：TotalSpan=2×height 导致下半多余，影响质量与导出"},
     {lv:"h", t:"授权无验签，AC-12 第②项目前不满足", a:"M5 前引入 Ed25519（客户端只持公钥），一并补设备指纹与宽限期"},
     {lv:"h", t:"安装包 1.28 GB 距 1.5 GB 上限剩 220 MB", a:"M5 前裁至 1.1 GB"},
-    {lv:"m", t:"内核后端未映射翼型", a:"选 NACA 4412 只对解析预览生效；M3 接内核翼型或翼型文件"},
-    {lv:"m", t:"穿模为包围盒粗判，大后掠/大上反会误报", a:"界面已标注粗判；M3 换 DR-03 表面采样"},
+    {lv:"m", t:"三路替代通道尚未全部接通", a:"CompGeom 已通；MassProp/Clearance 已实测但未接入产品路径，删除自研前必须先接通"},
     {lv:"m", t:"默认模板尾翼力臂与机长不匹配", a:"平尾伸出 0.22 m、垂尾 0.57 m；现以提示暴露，数值待你确认"},
     {lv:"m", t:"STEP 曲面片下游可能不认", a:"等 CAD 人工验证回填"},
     {lv:"m", t:"Python 3.9 已停止维护", a:"宿主 3.12 + 内核 3.9 双进程"},
@@ -226,6 +254,7 @@ const D = {
     {lv:"m", t:"报告级 TeX 未验证（仅 2 页样例）", a:"M4 前用真实长文复测"},
     {lv:"m", t:"代码签名证书需提前采购（NFR-14 新增）", a:"有采购与审核周期，M5 前 4 周启动"}
   ]
+
 };
 </script>
 
@@ -234,8 +263,8 @@ const D = {
   <div class="wrap" style="display:flex;align-items:center;gap:12px;width:100%">
     <div class="logo"><i>F</i>FlyUI Studio</div>
     <span class="ver" id="ver"></span>
-    <span class="st"><i></i><b>M2 已交付</b>，M3 待启动</span>
-    <span class="warnchip">计划 22 周（原 20）</span>
+    <span class="st"><i></i><b>M3.5 映射对齐</b>首批已交付，界面后置</span>
+    <span class="warnchip">计划 24 周（+2 周映射对齐）</span>
     <span class="date" id="date"></span>
   </div>
 </div>

@@ -19,6 +19,7 @@ from infra.clock import SystemClock
 from infra.license.local import make_license
 from infra.meshio import ObjMeshIO
 import app.commands.core_cmds  # noqa: F401  注册命令
+import app.commands.check_cmds  # noqa: F401  M3 校验命令
 
 
 class Engine:
@@ -59,16 +60,26 @@ class Engine:
     # ---------- 装配 ----------
 
     def _make_backend(self, kind):
-        """几何后端选择。默认解析预览，显式指定 openvsp 才走内核。
+        """几何后端选择：**默认 OpenVSP**，解析预览只在兜底时用。
 
-        默认值保持解析预览，是为了让「没有 OpenVSP 的机器」也能开软件——
-        内核起不来时降级，而不是启动失败。
+        产品定位是"OpenVSP 的参数前端"，几何必须来自内核——两套几何同时存在时，
+        参数面板显示的尺寸和实际外形可能不一致（M3.5 前机翼面积只剩 40% 就是这么被掩盖的）。
+        只有显式 --backend analytic（CI / 没有 OpenVSP 的机器）才退回解析预览，
+        并在日志里明确标注"几何不可用于工程判断"。
         """
-        if kind == "openvsp":
-            from infra.geometry.vsp_backend import VspGeometryBackend
-            return VspGeometryBackend(on_event=self.events.emit)
-        from infra.geometry.analytic_backend import AnalyticGeometryBackend
-        return AnalyticGeometryBackend(on_event=self.events.emit)
+        if kind == "analytic":
+            from infra.geometry.analytic_backend import AnalyticGeometryBackend
+            return AnalyticGeometryBackend(on_event=self.events.emit)
+
+        from infra.geometry.vsp_backend import VspGeometryBackend
+        backend = VspGeometryBackend(on_event=self.events.emit)
+        if not backend.available() and kind is None:
+            from infra.geometry.analytic_backend import AnalyticGeometryBackend
+            self.events.emit("log.append", {
+                "level": "warn",
+                "text": "未找到 OpenVSP，已降级为解析预览：几何与质量属性不可用于工程判断"})
+            return AnalyticGeometryBackend(on_event=self.events.emit)
+        return backend
 
     def use_backend(self, kind):
         """切换后端（界面菜单与验收脚本用）。切换时把旧内核关掉，不留孤儿进程。"""

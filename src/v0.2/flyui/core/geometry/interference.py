@@ -1,17 +1,22 @@
-"""穿模与越界粗判（领域层，零 IO）。
+"""穿模与越界判定（领域层，零 IO）。
 
-M2 的判据是**包围盒重叠**（下一版 M3 换成 DR-03 的表面采样最近距离）。
-先做粗判的理由：M2 的参数面板还没有"结构连接"概念之前，任何精算间距
-在标准模板上都会满屏告警——机翼本来就插在机身里。所以这一版的重点不是
-精度，而是"哪两个部件撞上了、撞了多大一块、点一下能飞过去看"。
+两条通道，用途不同，不互相替代：
+
+- **粗判**（bboxes，M2 起）：包围盒重叠即告警。重建后每次都跑，毫秒级，
+  给界面"哪两个部件撞上了、点一下飞过去看"。
+- **完整校验**（meshes + sampling，M3 起）：DR-03 的 AABB 粗筛 + 表面采样最近
+  距离，给出实测值/阈值。只在用户点"完整校验"时跑，因为 5 部件要约 0.5–2 s。
+
+需求书 §4.5 的触发规则就是这么分的（重建后轻量、手动触发完整）。把采样塞进
+每次重建会让拖滑块变成每帧秒级等待，得不偿失。
 
 两类问题：
-1. interference —— 两个部件的包围盒在三个轴上都重叠，且未声明结构连接；
+1. interference —— 部件对间距低于阈值，或表面已交叠（判"可能穿透"）；
+   已声明"结构连接"的部件对不告警，但仍记录间距。
 2. param —— 单参数合法、但组合起来不成立（短舱装到翼展外、尾翼伸出机尾）。
 
-已知误报（LIM-03 同类）：薄壁、尖角、共面贴合；包围盒比实际外形大，
-大后掠或大上反的翼面在包围盒角落会被误判。界面必须标注"粗判"，
-不得据此下"干涉成立"的结论。
+已知误判（LIM-03）：薄壁件（蒙皮厚度 < 采样间距）、尖角、共面贴合。
+界面必须标注"估算，误差约 ±X mm"，不得据此下"干涉成立"的结论。
 """
 
 from __future__ import annotations
@@ -28,6 +33,17 @@ def _overlap(b1, b2):
         return dx, dy, dz
     return None
 
+
+def _bbox_gap(b1, b2):
+    """两个包围盒的最小间距（相交为 0）。用于采样前的粗筛，省掉绝大多数远距离对。"""
+    import math
+    dx = max(b1[0] - b2[1], b2[0] - b1[1], 0.0)
+    dy = max(b1[2] - b2[3], b2[2] - b1[3], 0.0)
+    dz = max(b1[4] - b2[5], b2[4] - b1[5], 0.0)
+    return math.sqrt(dx * dx + dy * dy + dz * dz)
+
+
+# ---------------------------------------------------------------- 粗判（M2）
 
 def check_interference(case, bboxes):
     """bboxes: {component_id: (xmin,xmax,ymin,ymax,zmin,zmax)}"""
@@ -60,6 +76,97 @@ def check_interference(case, bboxes):
     return issues
 
 
+# ---------------------------------------------------------------- 完整校验（M3）
+
+def check_interference_sampled(case, bboxes, meshes, sampling=2000,
+                               threshold=None, cancel=None, progress=None,
+                               include_declared=True):
+    """DR-03 完整间距检测。返回 (issues, pairs, method_info)。
+
+    meshes: {component_id: Mesh}；缺网格的部件跳过（不静默当作间距 0）。
+    """
+    from core.geometry.spacing import (default_threshold, pair_metrics,
+                                       sample_mesh)
+
+    ids = [c.id for c in case.components
+           if c.id in bboxes and c.id in meshes]
+    by_id = {c.id: c for c in case.components}
+    connected = case.connected_pairs()
+    thr = float(threshold) if threshold else default_threshold(case)
+
+    samples, spacings = {}, {}
+    for k, cid in enumerate(ids):
+        if cancel is not None and getattr(cancel, "canceled", False):
+            break
+        samples[cid], spacings[cid] = sample_mesh(meshes[cid], sampling)
+        if progress is not None:
+            progress(10 + int(40 * (k + 1) / max(1, len(ids))), "表面采样")
+
+    pairs, issues = [], []
+    total = len(ids) * (len(ids) - 1) // 2 or 1
+    done = 0
+    for i in range(len(ids)):
+        for j in range(i + 1, len(ids)):
+            ia, ib = ids[i], ids[j]
+            done += 1
+            if cancel is not None and getattr(cancel, "canceled", False):
+                break
+            if progress is not None:
+                progress(50 + int(45 * done / total), "计算部件间距")
+
+            ca, cb = by_id[ia], by_id[ib]
+            declared = frozenset((ia, ib)) in connected
+            gap = _bbox_gap(bboxes[ia], bboxes[ib])
+            uncertainty = max(spacings[ia], spacings[ib])
+            # 粗筛：包围盒都还隔着 3 倍阈值 + 误差带，采样不可能把它拉近
+            if not declared and gap > thr * 3 + uncertainty:
+                continue
+
+            rec = pair_metrics(ca, cb, samples[ia], samples[ib],
+                               bboxes[ia], bboxes[ib], thr,
+                               spacings[ia], spacings[ib], declared)
+            if declared and not include_declared:
+                continue
+            pairs.append(rec)
+            if declared:
+                continue
+
+            if rec["penetration"]:
+                issues.append({
+                    "kind": "interference", "severity": "error",
+                    "code": "X_OVERLAP",
+                    "ids": [ia, ib], "names": [ca.name, cb.name],
+                    "text": f"{ca.name} 与 {cb.name} 表面已交叠"
+                            f"（采样间距 {rec['min_distance_m']:.3f} m，"
+                            f"误差 ±{rec['uncertainty_m'] * 1000:.0f} mm）",
+                    "detail": {"min_distance_m": rec["min_distance_m"],
+                               "inside_points": rec["inside_points"],
+                               "method": rec["method"]},
+                    "fix": "确属结构性相交时，声明“结构连接”；否则调整安装位置",
+                })
+            elif rec["below_threshold"]:
+                issues.append({
+                    "kind": "interference", "severity": "warn",
+                    "code": "X_SPACING",
+                    "ids": [ia, ib], "names": [ca.name, cb.name],
+                    "text": f"{ca.name} 与 {cb.name} 间距 "
+                            f"{rec['min_distance_m']:.3f} / {thr:.3f} m"
+                            f"（估算，误差 ±{rec['uncertainty_m'] * 1000:.0f} mm）",
+                    "detail": {"min_distance_m": rec["min_distance_m"],
+                               "threshold_m": thr,
+                               "uncertainty_m": rec["uncertainty_m"],
+                               "method": rec["method"]},
+                    "fix": "调整安装位置或放宽阈值（阈值可在规则设置中修改）",
+                })
+
+    info = {"method": f"aabb+sample@{sampling}", "threshold_m": round(thr, 4),
+            "sampling": sampling, "pairs_checked": len(pairs),
+            "uncertainty_m": round(max(spacings.values()), 4) if spacings else 0.0}
+    return issues, pairs, info
+
+
+# ---------------------------------------------------------------- 组合参数
+
 def _tail_end(case, wing, tail):
     """尾翼后缘的近似 X 位置。
 
@@ -73,7 +180,7 @@ def _tail_end(case, wing, tail):
 
 
 def check_param_sanity(case):
-    """组合参数合理性（M2 只做会直接把部件装错地方的三条）。"""
+    """组合参数合理性（组合层面直接装错地方的三条，其余归规则库）。"""
     issues = []
     fus = next((c for c in case.components if c.role == "fuselage"), None)
     wing = next((c for c in case.components if c.role == "main_wing"), None)
@@ -119,13 +226,32 @@ def check_param_sanity(case):
     return issues
 
 
-def check_all(case, bboxes):
-    """完整粗判。返回 {issues, by_component}，by_component 供界面标红用。"""
-    issues = check_interference(case, bboxes) + check_param_sanity(case)
+def _summarize(issues, method, extra=None):
     by_component = {}
     for it in issues:
         for cid in it["ids"]:
             by_component.setdefault(cid, []).append(it["code"])
-    return {"issues": issues, "by_component": by_component,
-            "method": "aabb", "error_count": sum(1 for i in issues if i["severity"] == "error"),
-            "warn_count": sum(1 for i in issues if i["severity"] == "warn")}
+    out = {"issues": issues, "by_component": by_component, "method": method,
+           "error_count": sum(1 for i in issues if i["severity"] == "error"),
+           "warn_count": sum(1 for i in issues if i["severity"] == "warn")}
+    if extra:
+        out.update(extra)
+    return out
+
+
+def check_all(case, bboxes, meshes=None, sampling=0, threshold=None,
+              cancel=None, progress=None):
+    """统一入口。
+
+    sampling=0（或没给 meshes）→ 包围盒粗判，与 M2 行为完全一致；
+    sampling>0 且给了 meshes → DR-03 完整检测，返回额外带上 pairs 明细。
+    """
+    if sampling and meshes:
+        issues, pairs, info = check_interference_sampled(
+            case, bboxes, meshes, sampling=sampling, threshold=threshold,
+            cancel=cancel, progress=progress)
+        issues = issues + check_param_sanity(case)
+        return _summarize(issues, info["method"],
+                          {"pairs": pairs, "check_info": info})
+    issues = check_interference(case, bboxes) + check_param_sanity(case)
+    return _summarize(issues, "aabb")

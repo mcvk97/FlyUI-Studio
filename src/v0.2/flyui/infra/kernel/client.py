@@ -302,5 +302,23 @@ class KernelSupervisor:
                 raise
         raise last
 
+    def mass_props(self, case_dict, densities, timeout=None):
+        """MassProp 对照通道（ACC-01 数值侧）。重试策略与 build 一致。"""
+        last = None
+        for attempt in range(2):
+            try:
+                self.ensure()
+                return self.client.call(P.CMD_MASSPROP, timeout=timeout,
+                                        case=case_dict, densities=densities)
+            except KernelError as e:
+                last = e
+                self.last_error = e
+                if e.code in (P.E_KERNEL_CRASH, P.E_KERNEL_TIMEOUT) and attempt == 0:
+                    self.restarts += 1
+                    self._on_event("kernel.restarting", {"reason": e.message})
+                    continue
+                raise
+        raise last
+
     def stop(self):
         self.client.stop()

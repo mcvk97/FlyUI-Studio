@@ -32,7 +32,7 @@ def run_all():
         print(f"  {'✓' if ok else '✗'} 第{no}步 {title}  {detail}")
 
     print("M1 验收（架构 §17 七步）")
-    eng = Engine(workdir=os.path.join(tmp, "work"))
+    eng = Engine(workdir=os.path.join(tmp, "work"), backend="analytic")
     case_dir = os.path.join(tmp, "算例 方案A")        # 故意带中文与空格（FR-PRJ-08）
 
     # ---- 1 创建 Case，界面显示基本信息
@@ -82,7 +82,7 @@ def run_all():
 
     # ---- 5 保存 → 关闭 → 重开，revision/参数/几何摘要完全相同
     eng.call("case.save")
-    eng2 = Engine(workdir=os.path.join(tmp, "work2"))
+    eng2 = Engine(workdir=os.path.join(tmp, "work2"), backend="analytic")
     o = eng2.call("case.open", {"path": case_dir})
     b2 = eng2.build_sync()
     same_rev = eng2.call("case.info")["result"]["revision"] == rev

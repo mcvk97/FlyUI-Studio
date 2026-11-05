@@ -19,6 +19,8 @@ from core.errors import CommandError, error_from
 
 ASYNC_HANDLERS = {
     "model.build": "app.commands.core_cmds:_build_worker",
+    "check.run": "app.commands.check_cmds:_check_worker",
+    "check.massprop": "app.commands.check_cmds:_massprop_worker",
 }
 
 

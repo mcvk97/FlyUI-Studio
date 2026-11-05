@@ -101,7 +101,25 @@ class VspGeometryBackend:
         stats["origin"] = "software_computed"
         stats["components"] = len(meshes)
         stats["comp_names"] = raw.get("comp_names") or []
+        # 逐件权威值：metrics 用它做单件闭合性对照（整机合计会掩盖单件异常）
+        stats["per_comp"] = raw.get("per_comp") or []
         return stats
+
+    def mass_props(self, case):
+        """跑内核 MassProp，供 ACC-01 与自研质量属性对照。
+
+        密度按部件 id 传：两个短舱可以各自是不同材料，按角色传会互相覆盖。
+        areal 模式（薄壁件）交给内核侧折算等效密度，这里只如实转达口径。
+        """
+        spec = {}
+        for c in case.components:
+            rho, _src = c.effective_density()
+            areal, _asrc = c.effective_areal_mass()
+            spec[c.id] = {"role": c.role, "density": rho,
+                          "areal": areal if c.mass_mode == "areal" else None}
+        payload = self.sup.mass_props(case.to_dict(), spec)
+        payload["requested"] = spec
+        return payload
 
     def shutdown(self):
         try:

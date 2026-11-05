@@ -44,7 +44,7 @@ def run_all():
         print(f"  {'√' if ok else '×'} 第{no}步 {title}  {detail}")
 
     print("M2 参数化验收")
-    eng = Engine(workdir=os.path.join(tmp, "work"))
+    eng = Engine(workdir=os.path.join(tmp, "work"), backend="analytic")
     case_dir = os.path.join(tmp, "算例 方案A")
     eng.new_case("M2 验收", "ga", case_dir)
     state = eng.call("model.state")["result"]

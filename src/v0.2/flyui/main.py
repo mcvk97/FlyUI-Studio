@@ -98,7 +98,7 @@ def main(argv=None):
     args = [a for a in argv[1:] if not a.startswith("-")]
     flags = {a for a in argv[1:] if a.startswith("-")}
 
-    # --backend openvsp 走真内核；缺省仍是解析预览（没有 OpenVSP 的机器也能开）
+    # 缺省走 OpenVSP 内核（唯一几何来源）；--backend analytic 才用解析预览兜底（CI 用）
     backend = None
     if "--backend" in argv:
         i = argv.index("--backend")

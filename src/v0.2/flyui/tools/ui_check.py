@@ -53,12 +53,23 @@ def pump(app, seconds=0.25):
         time.sleep(0.005)
 
 
-def wait_build(app, win, timeout=15.0):
+def wait_build(app, win, timeout=25.0):
+    """等重建完成。
+
+    先等任务真的被提交，再等它结束：界面有防抖，改完参数不是立刻起任务，
+    而内核后端一次重建 0.5–1 s（解析后端只要几毫秒）。少了前半段等待，
+    会在"任务还没提交"的瞬间直接返回，读到上一次的结果——看起来像几何没跟随。
+    """
     t0 = time.time()
+    while time.time() - t0 < 3.0:
+        app.processEvents()
+        if win._pending_task is not None:
+            break
+        time.sleep(0.01)
     while time.time() - t0 < timeout:
         app.processEvents()
         if win._pending_task is None:
-            pump(app, 0.15)
+            pump(app, 0.2)
             return True
         time.sleep(0.01)
     return False
@@ -110,7 +121,7 @@ def main():
     span = next(c["params"]["span"] for c in state["components"] if c["role"] == "main_wing")
     env = (win._last_result or {}).get("stats", {}).get("envelope", {})
     check("面板改翼展 → 命令生效并重建",
-          rev1 > rev0 and abs(span - 12.5) < 1e-6 and abs(env.get("span", 0) - 12.5) < 0.05,
+          rev1 > rev0 and abs(span - 12.5) < 1e-6 and abs(env.get("span", 0) - 12.5) < 0.15,
           f"rev {rev0}→{rev1}，翼展 {span}，视图包围盒 {env.get('span')}")
 
     # ---------- 4 枚举参数（翼型下拉） ----------

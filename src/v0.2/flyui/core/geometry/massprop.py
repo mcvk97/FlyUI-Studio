@@ -37,23 +37,33 @@ def mesh_volume_props(mesh):
     网格不闭合时体积无意义（开放壳体的散度积分不收敛），
     这里用"体积相对包围盒的比例"做粗判并打 closed=False，
     让上层在报告里标"体积不可靠"，而不是给一个看似正常的小数。
+
+    **积分中心必须先平移到包围盒中心**：四面体分解取原点为顶点时，
+    离原点越远、越薄的部件，正负贡献抵消得越厉害（垂尾这类部件在机身
+    尾部，抵消比可达 90%），残留的 10% 里混进浮点误差，体积就会偏出几十个百分点。
+    实测：垂尾不移心时体积偏大 54.9%，移心后与 CompGeom 一致。
     """
     p, t = mesh.points, mesh.tris
     if not t:
         return {"volume": 0.0, "centroid": (0.0, 0.0, 0.0),
                 "inertia": (0.0, 0.0, 0.0), "area": 0.0, "closed": False}
 
+    bbox = mesh.bbox()
+    ox = (bbox[0] + bbox[1]) / 2.0
+    oy = (bbox[2] + bbox[3]) / 2.0
+    oz = (bbox[4] + bbox[5]) / 2.0
+
     vol = 0.0
     cx = cy = cz = 0.0
-    # 关于原点的二阶矩
+    # 关于积分中心（bbox 中心）的二阶矩
     mxx = myy = mzz = mxy = mxz = myz = 0.0
     area = 0.0
 
     for i in range(0, len(t), 3):
         ia, ib, ic = t[i] * 3, t[i + 1] * 3, t[i + 2] * 3
-        a = (p[ia], p[ia + 1], p[ia + 2])
-        b = (p[ib], p[ib + 1], p[ib + 2])
-        c = (p[ic], p[ic + 1], p[ic + 2])
+        a = (p[ia] - ox, p[ia + 1] - oy, p[ia + 2] - oz)
+        b = (p[ib] - ox, p[ib + 1] - oy, p[ib + 2] - oz)
+        c = (p[ic] - ox, p[ic + 1] - oy, p[ic + 2] - oz)
 
         v = _tetra_volume(a, b, c)
         vol += v
@@ -85,7 +95,6 @@ def mesh_volume_props(mesh):
         nz = ux * wy - uy * wx
         area += 0.5 * math.sqrt(nx * nx + ny * ny + nz * nz)
 
-    bbox = mesh.bbox()
     bb_vol = max(1e-12, (bbox[1] - bbox[0]) * (bbox[3] - bbox[2]) * (bbox[5] - bbox[4]))
     closed = abs(vol) > 1e-4 * bb_vol
 
@@ -93,15 +102,16 @@ def mesh_volume_props(mesh):
         return {"volume": 0.0, "centroid": (0.0, 0.0, 0.0),
                 "inertia": (0.0, 0.0, 0.0), "area": area, "closed": closed}
 
-    centroid = (cx / vol, cy / vol, cz / vol)
-    # 惯量张量绕原点，平移到形心
+    # 形心：相对积分中心 → 回绝对坐标
+    dx, dy, dz = cx / vol, cy / vol, cz / vol
+    centroid = (dx + ox, dy + oy, dz + oz)
+    # 惯量：绕积分中心的张量，平移到形心（同一相对坐标系内完成）
     ixx0 = myy + mzz
     iyy0 = mxx + mzz
     izz0 = mxx + myy
-    d = centroid
-    ixx = ixx0 - vol * (d[1] ** 2 + d[2] ** 2)
-    iyy = iyy0 - vol * (d[0] ** 2 + d[2] ** 2)
-    izz = izz0 - vol * (d[0] ** 2 + d[1] ** 2)
+    ixx = ixx0 - vol * (dy * dy + dz * dz)
+    iyy = iyy0 - vol * (dx * dx + dz * dz)
+    izz = izz0 - vol * (dx * dx + dy * dy)
     return {"volume": abs(vol), "centroid": centroid,
             "inertia": (abs(ixx), abs(iyy), abs(izz)),
             "area": area, "closed": closed}

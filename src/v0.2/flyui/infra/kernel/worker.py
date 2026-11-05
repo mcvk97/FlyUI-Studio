@@ -147,45 +147,143 @@ def setp_all(vsp, gid, group, name, value):
     return True
 
 
+def set_xsec(vsp, gid, index, name, value):
+    """按**截面序号**精确设置截面参数（index=-1 表示末截面）。
+
+    不能用 parm_ids() 的全局顺序 + idx 猜：同名参数在不同截面之间是交错的，
+    `Root_Chord` 的 idx=1 未必是第 2 个截面的那一个。M3.5 实测，靠顺序猜会让
+    机翼面积在 5.2 / 13.75 / 27.5 之间乱跳——因为改中的是别的截面。
+    """
+    try:
+        sid = vsp.GetXSecSurf(gid, 0)
+        n = vsp.GetNumXSec(sid)
+        i = n + index if index < 0 else index
+        xs = vsp.GetXSec(sid, i)
+        pid = vsp.GetXSecParm(xs, name)
+        vsp.SetParmVal(pid, float(value))
+        got = vsp.GetParmVal(pid)
+        return abs(got - float(value)) <= 1e-6 * max(abs(float(value)), 1e-12)
+    except Exception:               # noqa: BLE001
+        return False
+
+
+def get_xsec(vsp, gid, index, name):
+    try:
+        sid = vsp.GetXSecSurf(gid, 0)
+        xs = vsp.GetXSec(sid, index)
+        return float(vsp.GetParmVal(vsp.GetXSecParm(xs, name)))
+    except Exception:               # noqa: BLE001
+        return None
+
+
+# 机身截面形状：中文选项 → OpenVSP 枚举 + 对应的尺寸参数名
+SHAPE_CODES = {
+    "椭圆": ("XS_ELLIPSE", "Ellipse_Width", "Ellipse_Height"),
+    "圆": ("XS_CIRCLE", "Circle_Diameter", "Circle_Diameter"),
+    "圆角矩形": ("XS_ROUNDED_RECTANGLE", "RoundedRect_Width", "RoundedRect_Height"),
+    "超椭圆": ("XS_SUPER_ELLIPSE", "Super_Width", "Super_Height"),
+}
+
+
+def parse_naca4(name):
+    """把 'NACA 2412' 解析成 (相对弯度, 弯度位置, 相对厚度)，都是小数。
+
+    四位翼型的三个数就是全部设计变量，OpenVSP 的 XSecCurve 正好有
+    Camber / CamberLoc / ThickChord 三个连续参数对应，不需要导入翼型文件。
+    """
+    digits = "".join(ch for ch in str(name or "") if ch.isdigit())
+    if len(digits) >= 4:
+        m, p, t = int(digits[0]), int(digits[1]), int(digits[2:4])
+        return m / 100.0, (p / 10.0 if p else 0.4), t / 100.0
+    return 0.02, 0.4, 0.12
+
+
 def build_fuselage(vsp, p, hits, ref=None):
     g = vsp.AddGeom("FUSELAGE")
     vsp.SetGeomName(g, "fuselage")
     hits["length"] = setp(vsp, g, "Design", "Length", p.get("length", 8.5))
-    # 实测：Ellipse_Width/Height 就是外形的**全宽/全高**（默认 2.5/3.0 对应包围盒 ±1.25/±1.5）
+
     w = float(p.get("max_width", p.get("xsec_width", 1.15)))
     h = float(p.get("max_height", p.get("xsec_height", 1.55)))
-    hits["xsec_width"] = setp_all(vsp, g, "XSecCurve", "Ellipse_Width", w)
-    hits["xsec_height"] = setp_all(vsp, g, "XSecCurve", "Ellipse_Height", h)
+    label = p.get("xsec_shape", "椭圆")
+    code_name, wname, hname = SHAPE_CODES.get(label, SHAPE_CODES["椭圆"])
+    code = getattr(vsp, code_name, vsp.XS_ELLIPSE)
+
+    # 只切换**中间截面**：首尾两个是 XS_POINT（尖头），一起切会把机头机尾压平，
+    # 整机长度对得上但外形完全变了。
+    sid = vsp.GetXSecSurf(g, 0)
+    n = vsp.GetNumXSec(sid)
+    switched = 0
+    for i in range(1, n - 1):
+        try:
+            vsp.ChangeXSecShape(sid, i, code)
+            switched += 1
+        except Exception:               # noqa: BLE001
+            pass
+    vsp.Update()
+    hits["xsec_shape"] = switched > 0 and label
+
+    # 尺寸参数名随形状变（圆只有一个直径，椭圆/圆角矩形/超椭圆有宽高两个）
+    hits["xsec_width"] = setp_all(vsp, g, "XSecCurve", wname, w)
+    if hname != wname:
+        hits["xsec_height"] = setp_all(vsp, g, "XSecCurve", hname, h)
+    if code_name == "XS_ROUNDED_RECTANGLE":
+        hits["fillet"] = setp_all(vsp, g, "XSecCurve",
+                                  "RoundRectXSec_Radius", float(p.get("fillet", 0.18)))
     return g
 
 
-def _wing_core(vsp, g, p, hits):
-    # 垂尾用「高度」而不是「翼展」，两者落到同一个 TotalSpan
-    span = p.get("span", p.get("height", 11.0))
-    hits["span"] = setp(vsp, g, "WingGeom", "TotalSpan", span)
+def set_xsec1(vsp, gid, name, value):
+    """按 OpenVSP 的段驱动接口设置第 1 段参数。
 
+    `SetParmVal(geom, name, "XSec_1", value)` 直接定位到第 1 段，
+    比遍历参数 ID 再猜序号可靠得多（那段组名是 XSec_1，不是显示用的 XSec）。
+    """
+    try:
+        vsp.SetParmVal(gid, name, "XSec_1", float(value))
+        got = vsp.GetParmVal(gid, name, "XSec_1")
+        return abs(got - float(value)) <= 1e-6 * max(abs(float(value)), 1e-12)
+    except Exception:               # noqa: BLE001
+        return False
+
+
+def _wing_core(vsp, g, p, hits):
+    """机翼/尾翼参数映射。
+
+    **必须先切驱动组**（OpenVSP 官方示例的写法）：
+        SetDriverGroup(wing, 1, SPAN_WSECT_DRIVER, ROOTC_WSECT_DRIVER, TIPC_WSECT_DRIVER)
+    默认的翅段由 Area / Taper 驱动，此时 Root_Chord / Tip_Chord / Sweep / Dihedral
+    都只是显示值——写进去 Update 后被算回默认（根弦跳回 4.0、后掠一直 30°）。
+    M3.5 之前机翼面积只剩 40%、后掠从未生效，根因就在这里。
+
+    另注意：`Span` 是**半展**（OpenVSP 的 Wing 左右对称），全展 = 2×Span。
+    """
+    span = p.get("span", p.get("height", 11.0))
     root = float(p.get("root_chord", 1.6))
     tip = float(p.get("tip_chord", 0.9))
-    mid = (root + tip) / 2.0
+
     try:
-        vsp.SplitWingXSec(g, 1)     # 2 截面 → 3 截面，才能分别控根梢弦
+        vsp.SetDriverGroup(g, 1, vsp.SPAN_WSECT_DRIVER,
+                           vsp.ROOTC_WSECT_DRIVER, vsp.TIPC_WSECT_DRIVER)
         vsp.Update()
-        hits["_split"] = True
+        hits["driver"] = True
     except Exception:               # noqa: BLE001
-        hits["_split"] = False
+        hits["driver"] = False
 
-    if hits["_split"]:
-        hits["root_chord"] = setp(vsp, g, "XSec", "Root_Chord", root, idx=0)
-        setp(vsp, g, "XSec", "Tip_Chord", mid, idx=0)
-        setp(vsp, g, "XSec", "Root_Chord", mid, idx=1)
-        hits["tip_chord"] = setp(vsp, g, "XSec", "Tip_Chord", tip, idx=1)
-    else:
-        hits["root_chord"] = setp(vsp, g, "WingGeom", "TotalChord", root)
-
-    hits["sweep"] = setp(vsp, g, "XSec", "InLESweep", p.get("sweep", 3.0))
-    hits["dihedral"] = setp(vsp, g, "XSec", "InLEDihedral", p.get("dihedral", 5.0))
+    hits["span"] = set_xsec1(vsp, g, "Span", span / 2.0)
+    hits["root_chord"] = set_xsec1(vsp, g, "Root_Chord", root)
+    hits["tip_chord"] = set_xsec1(vsp, g, "Tip_Chord", tip)
+    hits["sweep"] = set_xsec1(vsp, g, "Sweep", p.get("sweep", 3.0))
+    hits["dihedral"] = set_xsec1(vsp, g, "Dihedral", p.get("dihedral", 5.0))
     if "twist" in p:
-        hits["twist"] = setp(vsp, g, "XSec", "Twist", p["twist"], idx=1)
+        hits["twist"] = set_xsec1(vsp, g, "Twist", p["twist"])
+
+    # 翼型：NACA 四位 = 弯度 / 弯度位置 / 相对厚度 三个连续参数。
+    # OpenVSP 的翼面截面默认就是 XS_FOUR_SERIES，直接改这三个即可，不必导入翼型文件。
+    camber, camber_loc, thick = parse_naca4(p.get("airfoil", "NACA 2412"))
+    hits["thick_chord"] = setp_all(vsp, g, "XSecCurve", "ThickChord", thick)
+    hits["camber"] = setp_all(vsp, g, "XSecCurve", "Camber", camber)
+    hits["camber_loc"] = setp_all(vsp, g, "XSecCurve", "CamberLoc", camber_loc)
 
     # 定位一律用绝对坐标，避免相对标志位把 X_Location 吃掉（陷阱 7）
     setp(vsp, g, "XForm", "Abs_Or_Relitive_flag", 0.0)
@@ -306,10 +404,27 @@ def analyze(vsp):
         except Exception:           # noqa: BLE001
             return []
 
+    # 逐件取值：整机合计会掩盖单件异常（实测垂尾单件体积偏差 55%，
+    # 摊到整机只有 1.5%，闭合性规则就永远不会响）。
+    per_comp = []
+    try:
+        comp_names = names("Comp_Name")
+        comp_area = vsp.GetDoubleResults(rid, "Wet_Area")
+        comp_vol = vsp.GetDoubleResults(rid, "Wet_Vol")
+        for i, nm in enumerate(comp_names):
+            per_comp.append({
+                "name": str(nm),
+                "wet_area": float(comp_area[i]) if i < len(comp_area) else None,
+                "wet_vol": float(comp_vol[i]) if i < len(comp_vol) else None,
+            })
+    except Exception:               # noqa: BLE001
+        per_comp = []
+
     stats = {
         "wet_area": first_d("Total_Wet_Area"),
         "wet_volume": first_d("Total_Wet_Vol"),
         "comp_names": names("Comp_Name"),
+        "per_comp": per_comp,
     }
     purge(vsp)
     return stats
@@ -481,6 +596,148 @@ def do_build(vsp, req, tmpdir):
 
 # ---------------------------------------------------------------- 主循环
 
+def _first_d(vsp, rid, key, idx=0):
+    try:
+        vals = vsp.GetDoubleResults(rid, key)
+        return float(vals[idx]) if len(vals) > idx else None
+    except Exception:               # noqa: BLE001
+        return None
+
+
+def _all_d(vsp, rid, key):
+    try:
+        return [float(v) for v in vsp.GetDoubleResults(rid, key)]
+    except Exception:               # noqa: BLE001
+        return []
+
+
+def _geom_density(case_comps, spec, by_name):
+    """算每个部件实际写进 MassProp 的密度。
+
+    薄壁件（areal 模式）在 MassProp 里没有"单位面积质量"这个口径，
+    用 CompGeom 的湿面积/湿体积折算等效密度：质量仍等于 areal × 面积，
+    只有惯量分布是近似——与自研侧同一处理，两侧才可比。
+    密度按**部件 id**查，不按角色：两个短舱各自的材料可以不同。
+    """
+    out = {}
+    for c in case_comps:
+        cid = c.get("id")
+        role = c.get("role")
+        sp = spec.get(cid) or spec.get(role) or {}
+        rho = float(sp.get("density") or 1600.0)
+        areal = sp.get("areal")
+        info = by_name.get(role) or {}
+        if areal and float(info.get("vol") or 0.0) > 1e-12:
+            rho = float(areal) * float(info.get("area") or 0.0) / float(info["vol"])
+        out[cid] = rho
+    return out
+
+
+def do_massprop(vsp, req):
+    """建模 + MassProp，逐件取质量与惯量。
+
+    与 do_build 用同一套 builder 和同一组参数，区别只有：不导出网格，
+    但要给每个部件单独设密度（OpenVSP 默认 1.0，不设就是"每立方米一公斤"，
+    拿它和自研侧比会得到一个看似"差 1600 倍"的荒谬结论）。
+    """
+    case = req.get("case") or {}
+    comps = case.get("components") or (case.get("model") or {}).get("components") or []
+    spec = req.get("densities") or {}
+    if not comps:
+        raise RuntimeError("算例里没有任何部件")
+
+    ref = {}
+    for c in comps:
+        if c.get("role") == "main_wing":
+            ref["wing_ac"] = _wing_ac(c.get("params") or {})
+
+    vsp.ClearVSPModel()
+    built = []
+    for c in comps:
+        builder = BUILDERS.get(c.get("role"))
+        if builder is None:
+            continue
+        hits = {}
+        g = builder(vsp, c.get("params") or {}, hits, ref)
+        built.append((c, g))
+        # builder 内部 SetGeomName 用的是角色名（wing/htail/...），这里按名取
+    vsp.Update()
+
+    # 先跑一次 CompGeom 拿逐件面积/体积（折算等效密度用），再清场
+    purge(vsp)
+    vsp.Update()
+    rid = vsp.ExecAnalysis("CompGeom")
+    names = _all_s(vsp, rid, "Comp_Name")
+    areas = _all_d(vsp, rid, "Wet_Area")
+    vols = _all_d(vsp, rid, "Wet_Vol")
+    by_name = {}
+    for i, nm in enumerate(names):
+        key = str(nm)
+        area = areas[i] if i < len(areas) else 0.0
+        vol = vols[i] if i < len(vols) else 0.0
+        # 同名部件（两个短舱）取首个：几何参数相同，等效密度的差别可以忽略，
+        # 但必须在结果里标注，避免被当成"逐件精确"。
+        by_name.setdefault(key, {"area": area, "vol": vol})
+    purge(vsp)
+
+    rho_by_id = _geom_density([c for c, _g in built], spec, by_name)
+    used = []
+    for c, g in built:
+        role = c.get("role")
+        rho = rho_by_id.get(c.get("id"), 1600.0)
+        setp(vsp, g, "Mass_Props", "Density", rho)
+        try:
+            nm = vsp.GetGeomName(g)
+        except Exception:           # noqa: BLE001
+            nm = role
+        used.append({"id": c.get("id"), "role": role, "name": nm,
+                     "density": round(rho, 3)})
+    vsp.Update()
+
+    purge(vsp)
+    vsp.Update()
+    rid2 = vsp.ExecAnalysis("MassProp")
+    comp_names = _all_s(vsp, rid2, "Comp_Name")
+    comp_mass = _all_d(vsp, rid2, "Comp_Mass")
+    comp_vol = _all_d(vsp, rid2, "Comp_Vol")
+    comp_inertia = {k: _all_d(vsp, rid2, "Comp_" + k)
+                    for k in ("Ixx", "Iyy", "Izz")}
+
+    per_comp = []
+    for i, nm in enumerate(comp_names):
+        per_comp.append({
+            "name": str(nm),
+            "mass_kg": comp_mass[i] if i < len(comp_mass) else None,
+            "volume_m3": comp_vol[i] if i < len(comp_vol) else None,
+            "inertia": {k: (v[i] if i < len(v) else None)
+                        for k, v in comp_inertia.items()},
+        })
+
+    result = {
+        "total_mass_kg": _first_d(vsp, rid2, "Total_Mass"),
+        "total_volume_m3": _first_d(vsp, rid2, "Total_Volume"),
+        "inertia": {"Ixx": _first_d(vsp, rid2, "Total_Ixx"),
+                    "Iyy": _first_d(vsp, rid2, "Total_Iyy"),
+                    "Izz": _first_d(vsp, rid2, "Total_Izz")},
+        # OpenVSP 3.42.3 的 MassProp 结果里没有全机重心（T11 实测键表无 CG 项），
+        # 这里显式给 None，让上层显示"内核不提供"，而不是编一个数。
+        "cg": None,
+        "per_comp": per_comp,
+        "densities": used,
+        "backend": "openvsp",
+    }
+    purge(vsp)
+    vsp.ClearVSPModel()
+    return result
+
+
+def _all_s(vsp, rid, key):
+    try:
+        return list(vsp.GetStringResults(rid, key))
+    except Exception:               # noqa: BLE001
+        return []
+
+
 def main():
     ch = Channel()
     try:
@@ -524,6 +781,8 @@ def main():
                 ch.send({"v": 1, "id": rid, "ok": True, "result": do_ping(vsp, req)})
             elif cmd == "build":
                 ch.send({"v": 1, "id": rid, "ok": True, "result": do_build(vsp, req, tmpdir)})
+            elif cmd == "massprop":
+                ch.send({"v": 1, "id": rid, "ok": True, "result": do_massprop(vsp, req)})
             elif cmd == "shutdown":
                 ch.send({"v": 1, "id": rid, "ok": True, "result": {"bye": True}})
                 break

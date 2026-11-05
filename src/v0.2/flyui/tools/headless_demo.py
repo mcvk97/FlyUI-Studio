@@ -18,7 +18,7 @@ from app.engine import Engine          # noqa: E402
 
 def run(verbose=True):
     tmp = tempfile.mkdtemp(prefix="flyui-demo-")
-    eng = Engine(workdir=tmp)
+    eng = Engine(workdir=tmp, backend="analytic")
     report = []
     ok_all = True
 

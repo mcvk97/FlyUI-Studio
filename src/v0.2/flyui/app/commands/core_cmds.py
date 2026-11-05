@@ -429,6 +429,23 @@ def _build_worker(ctx, progress):
         ],
         "mesh_path": None,
     }
+    # 轻量校验（需求书 §4.5：重建后自动跑基础几何量 + 规则库，不含表面采样）。
+    # 单独 try：校验算不出来不该让这次重建白跑——几何已经建好了，
+    # 用户至少还能看模型，界面上把校验失败如实标出来即可。
+    progress(92, "规则校验")
+    try:
+        from core.check import run_check
+        from infra.rules_repo import load_library, load_overrides
+        lib = (ctx.config or {}).get("rules") or load_library()
+        result["check"] = run_check(
+            ctx.case, pairs, level="light", rules=lib.get("rules"),
+            overrides=load_overrides(ctx.case.source_path),
+            geometry_stats=stats, mass=mass,
+            now_iso=ctx.clock.now_iso() if ctx.clock else "",
+            backend=backend_name, interference=interference)
+    except Exception as e:                       # noqa: BLE001
+        result["check"] = {"error": f"{type(e).__name__}: {e}"}
+        ctx.log("warn", f"轻量校验未完成：{type(e).__name__}: {e}")
     # 网格落盘（供视图加载）
     io = (ctx.config or {}).get("mesh_io")
     if io is not None:
