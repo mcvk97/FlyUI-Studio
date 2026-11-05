@@ -31,6 +31,10 @@ cd src\v0.2\flyui
 没有 runtime 时（纯源码环境）：`pip install -r runtime/requirements-lock.txt` 后
 `python main.py` 亦可，但内核模式需要绑定 `python39.dll` 的 OpenVSP 包。
 
+**运行依赖去哪拿**：项目网盘「FlyUI-Studio」目录下有两个压缩包 +
+`依赖包说明.md`（含 SHA-256 与恢复步骤）：`FlyUI_runtime_python39.zip`（205.7 MB）
+与 `OpenVSP-3.42.3-win64.zip`（57.4 MB）。
+
 ---
 
 ## 验收与自检
