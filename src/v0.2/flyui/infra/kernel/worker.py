@@ -223,14 +223,37 @@ def build_fuselage(vsp, p, hits, ref=None):
     vsp.Update()
     hits["xsec_shape"] = switched > 0 and label
 
-    # 尺寸参数名随形状变（圆只有一个直径，椭圆/圆角矩形/超椭圆有宽高两个）
-    hits["xsec_width"] = setp_all(vsp, g, "XSecCurve", wname, w)
-    if hname != wname:
-        hits["xsec_height"] = setp_all(vsp, g, "XSecCurve", hname, h)
+    # 尺寸按**逐截面**设（SetXSecWidthHeight），不是全机一个值：
+    # 机身的设计截面是一串站位截面，头锥收得多快、尾锥收得多快，
+    # 是由每个截面的尺寸曲线决定的。OpenVSP 的 XLocPercent 是派生量
+    # （站位由截面均分），所以"头/尾锥长度比例"只能通过尺寸收敛来表达。
+    nose = _clamp(0.30 + float(p.get("nose_ratio", 0.18)) * 1.5, 0.20, 0.95)
+    tail = _clamp(0.20 + float(p.get("tail_ratio", 0.30)) * 1.1, 0.15, 0.90)
+    inner = list(range(1, n - 1))
+    sizes = []
+    for i in inner:
+        t = (i - 1) / max(1, len(inner) - 1) if len(inner) > 1 else 0.5
+        if t <= 0.5:
+            scale = nose + (1.0 - nose) * (t / 0.5)
+        else:
+            scale = 1.0 + (tail - 1.0) * ((t - 0.5) / 0.5)
+        try:
+            vsp.SetXSecWidthHeight(vsp.GetXSec(sid, i), w * scale, h * scale)
+            sizes.append(round(scale, 3))
+        except Exception:           # noqa: BLE001
+            pass
+    vsp.Update()
+    hits["xsec_width"] = bool(sizes)
+    hits["xsec_height"] = bool(sizes)
+    hits["section_scale"] = sizes or False
     if code_name == "XS_ROUNDED_RECTANGLE":
         hits["fillet"] = setp_all(vsp, g, "XSecCurve",
                                   "RoundRectXSec_Radius", float(p.get("fillet", 0.18)))
     return g
+
+
+def _clamp(v, lo, hi):
+    return lo if v < lo else (hi if v > hi else v)
 
 
 def set_xsec1(vsp, gid, name, value):
@@ -330,8 +353,15 @@ def build_htail(vsp, p, hits, ref=None):
 def build_vtail(vsp, p, hits, ref=None):
     g = vsp.AddGeom("WING")
     vsp.SetGeomName(g, "vtail")
-    # 垂尾给的是「高度」，但机翼的 TotalSpan 是**左右两侧合计**。
-    # 转 90° 后只用到上半侧，因此要乘 2 才等于目标高度。
+    # 关掉镜像（Sym_Planar_Flag=0）：垂尾只有一片。
+    # 镜像平面是**世界 Y=0**，与 geom 是否旋转无关。转 90° 后翼面厚度方向正好也是 Y，
+    # 于是镜像出来的那一片与自身重合 → STL 出现成对重复三角形（面积 2 倍、体积 +54.9%），
+    # CompGeom 也按两片算（TotalArea 是应有值的 2 倍）。
+    # 实测：关镜像后 TotalSpan = XSec_1.Span（不再乘 2），几何高度 = 用户填的 height。
+    hits["sym_off"] = setp(vsp, g, "Sym", "Sym_Planar_Flag", 0.0)
+    vsp.Update()
+    # 关镜像后 TotalSpan 等于 Span 本身，仍要按「全展 = 2×Span」的映射给值，
+    # 所以这里保留 ×2：_wing_core 内部再除以 2，净效果是 Span = height。
     q = dict(p)
     q["height"] = float(p.get("height", 1.6)) * 2.0
     q["x_pos"] = _tail_x_le(p, ref)
@@ -558,16 +588,20 @@ def do_build(vsp, req, tmpdir):
         if builder is None:
             continue
         hits = {}
-        builder(vsp, c.get("params") or {}, hits, ref)
+        g = builder(vsp, c.get("params") or {}, hits, ref)
+        _tag_geom(vsp, g, len(built), role)
         hits_all[c.get("id") or role] = hits
-        built.append(c)
+        built.append((c, g))
     vsp.Update()
     stats = analyze(vsp)
+    # 质量属性也一并在整机模型上取：MassProp 只要 50 ms 左右，
+    # 而它比自研积分权威（以 OpenVSP 为准）。密度从 req 传，缺省就不跑。
+    mass = _mass_for(vsp, built, req.get("densities"), stats.get("per_comp"))
     vsp.ClearVSPModel()
 
     # ---- 第二步：逐件独立建模导出网格（视图用）----
     meshes = []
-    for c in built:
+    for c, _g in built:
         role = c.get("role")
         hits = {}
         m = mesh_for(vsp, role, c.get("params") or {}, tmpdir, hits, ref)
@@ -587,6 +621,7 @@ def do_build(vsp, req, tmpdir):
 
     return {
         "stats": stats,
+        "mass": mass,
         "components": meshes,
         "param_hits": hits_all,
         "param_missed": missed,
@@ -633,52 +668,38 @@ def _geom_density(case_comps, spec, by_name):
     return out
 
 
-def do_massprop(vsp, req):
-    """建模 + MassProp，逐件取质量与惯量。
+def _tag_geom(vsp, g, idx, role):
+    """给 geom 起一个唯一名字，例如 c0_fuselage。
 
-    与 do_build 用同一套 builder 和同一组参数，区别只有：不导出网格，
-    但要给每个部件单独设密度（OpenVSP 默认 1.0，不设就是"每立方米一公斤"，
-    拿它和自研侧比会得到一个看似"差 1600 倍"的荒谬结论）。
+    MassProp 的 Comp_Name 是唯一能稳定对回算例部件的字段：
+    Comp_ID 的数量是 Comp_Name 的两倍（一个 geom 多个 mesh 时 ID 不重复展开），
+    Comp_CG / Comp_Ivy 之类的逐件键则整片为空。两个短舱同名 'pod'，
+    不给唯一名就只能靠顺序猜，猜错了质量会记到另一个部件头上。
     """
-    case = req.get("case") or {}
-    comps = case.get("components") or (case.get("model") or {}).get("components") or []
-    spec = req.get("densities") or {}
-    if not comps:
-        raise RuntimeError("算例里没有任何部件")
+    try:
+        vsp.SetGeomName(g, "c%d_%s" % (idx, role))
+    except Exception:               # noqa: BLE001
+        pass
 
-    ref = {}
-    for c in comps:
-        if c.get("role") == "main_wing":
-            ref["wing_ac"] = _wing_ac(c.get("params") or {})
 
-    vsp.ClearVSPModel()
-    built = []
-    for c in comps:
-        builder = BUILDERS.get(c.get("role"))
-        if builder is None:
-            continue
-        hits = {}
-        g = builder(vsp, c.get("params") or {}, hits, ref)
-        built.append((c, g))
-        # builder 内部 SetGeomName 用的是角色名（wing/htail/...），这里按名取
-    vsp.Update()
+def _mass_for(vsp, built, spec, per_comp):
+    """给已建好的整机设密度并跑 MassProp，返回统一的质量属性结构。
 
-    # 先跑一次 CompGeom 拿逐件面积/体积（折算等效密度用），再清场
-    purge(vsp)
-    vsp.Update()
-    rid = vsp.ExecAnalysis("CompGeom")
-    names = _all_s(vsp, rid, "Comp_Name")
-    areas = _all_d(vsp, rid, "Wet_Area")
-    vols = _all_d(vsp, rid, "Wet_Vol")
+    built: [(case_dict, geom_id)]；spec: {component_id: {density, areal, role}}
+    per_comp: CompGeom 的逐件 {name, wet_area, wet_vol}，用于把薄壁件的面质量
+              折算成等效密度（OpenVSP 只认体积密度）。
+
+    返回 None 表示上层没给密度——宁可不给数，也不要拿 OpenVSP 的默认 1.0
+    算出一个"每立方米一公斤"的假质量。
+    """
+    if not spec or not built:
+        return None
+
     by_name = {}
-    for i, nm in enumerate(names):
-        key = str(nm)
-        area = areas[i] if i < len(areas) else 0.0
-        vol = vols[i] if i < len(vols) else 0.0
-        # 同名部件（两个短舱）取首个：几何参数相同，等效密度的差别可以忽略，
-        # 但必须在结果里标注，避免被当成"逐件精确"。
-        by_name.setdefault(key, {"area": area, "vol": vol})
-    purge(vsp)
+    for row in per_comp or []:
+        by_name.setdefault(str(row.get("name")),
+                           {"area": row.get("wet_area") or 0.0,
+                            "vol": row.get("wet_vol") or 0.0})
 
     rho_by_id = _geom_density([c for c, _g in built], spec, by_name)
     used = []
@@ -696,40 +717,161 @@ def do_massprop(vsp, req):
 
     purge(vsp)
     vsp.Update()
-    rid2 = vsp.ExecAnalysis("MassProp")
-    comp_names = _all_s(vsp, rid2, "Comp_Name")
-    comp_mass = _all_d(vsp, rid2, "Comp_Mass")
-    comp_vol = _all_d(vsp, rid2, "Comp_Vol")
-    comp_inertia = {k: _all_d(vsp, rid2, "Comp_" + k)
-                    for k in ("Ixx", "Iyy", "Izz")}
+    rid = vsp.ExecAnalysis("MassProp")
 
-    per_comp = []
+    comp_names = _all_s(vsp, rid, "Comp_Name")
+    comp_ids = [str(x) for x in _all_s(vsp, rid, "Comp_ID")]
+    comp_mass = _all_d(vsp, rid, "Comp_Mass")
+    comp_vol = _all_d(vsp, rid, "Comp_Vol")
+
+    # 对称翼面会被拆成左右两个 mesh，MassProp 每个 mesh 出一行，
+    # 直接照抄会让"主翼"在界面上出现两次、各占一半质量。
+    # 靠 _tag_geom 给的唯一名（c0_fuselage）把同一 geom 的多片合成一件。
+    idx_by_name = {}
+    for k, (c, _g) in enumerate(built):
+        idx_by_name["c%d_%s" % (k, c.get("role"))] = k
+    groups = []
     for i, nm in enumerate(comp_names):
-        per_comp.append({
-            "name": str(nm),
-            "mass_kg": comp_mass[i] if i < len(comp_mass) else None,
-            "volume_m3": comp_vol[i] if i < len(comp_vol) else None,
-            "inertia": {k: (v[i] if i < len(v) else None)
-                        for k, v in comp_inertia.items()},
+        k = idx_by_name.get(str(nm))
+        if groups and groups[-1][0] == k and k is not None:
+            groups[-1][1].append(i)
+        else:
+            groups.append((k, [i]))
+
+    per_comp_rows = []
+    for k, (_cid, idxs) in enumerate(groups):
+        comp = built[k][0] if k < len(built) else None
+        mass = sum(comp_mass[i] for i in idxs if i < len(comp_mass))
+        vol = sum(comp_vol[i] for i in idxs if i < len(comp_vol))
+        nm = str(comp_names[idxs[0]]) if idxs and idxs[0] < len(comp_names) else None
+        per_comp_rows.append({
+            "id": comp.get("id") if comp else None,
+            "name": nm,
+            "role": comp.get("role") if comp else None,
+            "mesh_count": len(idxs),
+            "mass_kg": mass,
+            "volume_m3": vol,
+            # 逐件重心与惯量：OpenVSP 3.42.3 的 Comp_CG 键存在但为空，
+            # 分片惯量直接相加又缺平行轴修正，所以宁可给 None 也不给错数。
+            "cg": None,
+            "inertia": None,
         })
 
+    total_cg = _all_d(vsp, rid, "Total_CG")
     result = {
-        "total_mass_kg": _first_d(vsp, rid2, "Total_Mass"),
-        "total_volume_m3": _first_d(vsp, rid2, "Total_Volume"),
-        "inertia": {"Ixx": _first_d(vsp, rid2, "Total_Ixx"),
-                    "Iyy": _first_d(vsp, rid2, "Total_Iyy"),
-                    "Izz": _first_d(vsp, rid2, "Total_Izz")},
-        # OpenVSP 3.42.3 的 MassProp 结果里没有全机重心（T11 实测键表无 CG 项），
-        # 这里显式给 None，让上层显示"内核不提供"，而不是编一个数。
-        "cg": None,
-        "per_comp": per_comp,
+        "total_mass_kg": _first_d(vsp, rid, "Total_Mass"),
+        "total_volume_m3": _first_d(vsp, rid, "Total_Volume"),
+        "cg": ([total_cg[0], total_cg[1], total_cg[2]] if len(total_cg) >= 3 else None),
+        "inertia": {k: _first_d(vsp, rid, "Total_" + k) for k in
+                    ("Ixx", "Iyy", "Izz", "Ixy", "Ixz", "Iyz")},
+        "per_comp": per_comp_rows,
         "densities": used,
-        "backend": "openvsp",
+        "method": "openvsp-massprop",
     }
     purge(vsp)
-    vsp.ClearVSPModel()
     return result
 
+
+def do_clearance(vsp, req):
+    """逐对计算最小间距（OpenVSP 原生 ComputeMinClearanceDistance）。
+
+    为什么要一对一对来：这个 API 只能算"某个 geom 到一组 geom 的最小距离"，
+    所以先把目标件放进 user set（其余全部清掉），再算 A 到该 set 的距离，
+    这样得到的才是这一对的真实间距，而不是"到全机所有件的最小值"。
+
+    相交时 OpenVSP 返回 0.0（不给负值、也不给重叠体积），
+    所以上层只能判"是否接触/交叠"，判不了深浅——与 DR-03 的口径一致。
+    """
+    case = req.get("case") or {}
+    comps = case.get("components") or (case.get("model") or {}).get("components") or []
+    want = req.get("pairs") or []
+    if not comps:
+        raise RuntimeError("算例里没有任何部件")
+
+    ref = {}
+    for c in comps:
+        if c.get("role") == "main_wing":
+            ref["wing_ac"] = _wing_ac(c.get("params") or {})
+
+    vsp.ClearVSPModel()
+    geoms = []
+    for idx, c in enumerate(comps):
+        builder = BUILDERS.get(c.get("role"))
+        if builder is None:
+            continue
+        g = builder(vsp, c.get("params") or {}, {}, ref)
+        _tag_geom(vsp, g, idx, c.get("role"))
+        geoms.append((c, g))
+    vsp.Update()
+    purge(vsp)
+    vsp.Update()
+
+    by_id = {c.get("id"): g for c, g in geoms}
+
+    def clear_set():
+        for _c, g in geoms:
+            try:
+                vsp.SetSetFlag(g, vsp.SET_FIRST_USER, False)
+            except Exception:       # noqa: BLE001
+                pass
+
+    rows = []
+    for item in want:
+        a, b = item[0], item[1]
+        ga, gb = by_id.get(a), by_id.get(b)
+        if ga is None or gb is None:
+            continue
+        clear_set()
+        vsp.SetSetFlag(gb, vsp.SET_FIRST_USER, True)
+        vsp.Update()
+        purge(vsp)
+        vsp.Update()
+        try:
+            d = float(vsp.ComputeMinClearanceDistance(ga, vsp.SET_FIRST_USER))
+        except Exception:           # noqa: BLE001
+            d = None
+        rows.append({"a": a, "b": b, "min_distance_m": d})
+    clear_set()
+    vsp.ClearVSPModel()
+    return {"pairs": rows, "method": "openvsp-clearance", "backend": "openvsp"}
+
+
+def do_massprop(vsp, req):
+    """单独跑一次 MassProp。
+
+    正常重建（do_build）已经包含质量属性，这个命令留给对照与诊断用：
+    改一个参数、单独看质量怎么变，不必等整套网格导出。
+    """
+    case = req.get("case") or {}
+    comps = case.get("components") or (case.get("model") or {}).get("components") or []
+    spec = req.get("densities") or {}
+    if not comps:
+        raise RuntimeError("算例里没有任何部件")
+    if not spec:
+        raise RuntimeError("缺少密度信息：MassProp 默认密度 1.0，算出来没有工程意义")
+
+    ref = {}
+    for c in comps:
+        if c.get("role") == "main_wing":
+            ref["wing_ac"] = _wing_ac(c.get("params") or {})
+
+    vsp.ClearVSPModel()
+    built = []
+    for c in comps:
+        builder = BUILDERS.get(c.get("role"))
+        if builder is None:
+            continue
+        g = builder(vsp, c.get("params") or {}, {}, ref)
+        _tag_geom(vsp, g, len(built), c.get("role"))
+        built.append((c, g))
+    vsp.Update()
+    stats = analyze(vsp)
+    result = _mass_for(vsp, built, spec, stats.get("per_comp"))
+    vsp.ClearVSPModel()
+    if result is None:
+        raise RuntimeError("质量属性计算失败：没有可用部件")
+    result["backend"] = "openvsp"
+    return result
 
 def _all_s(vsp, rid, key):
     try:
@@ -783,6 +925,8 @@ def main():
                 ch.send({"v": 1, "id": rid, "ok": True, "result": do_build(vsp, req, tmpdir)})
             elif cmd == "massprop":
                 ch.send({"v": 1, "id": rid, "ok": True, "result": do_massprop(vsp, req)})
+            elif cmd == "clearance":
+                ch.send({"v": 1, "id": rid, "ok": True, "result": do_clearance(vsp, req)})
             elif cmd == "shutdown":
                 ch.send({"v": 1, "id": rid, "ok": True, "result": {"bye": True}})
                 break

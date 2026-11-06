@@ -60,13 +60,31 @@ def _check_worker(ctx, progress):
     pairs = list(zip(comps, meshes))
 
     progress(20, "质量属性")
-    mass = mass_properties(case, pairs)
+    # M3.5 起以 OpenVSP MassProp 为准；只有解析预览后端才回落到自研积分
+    # （那是给没有 OpenVSP 的机器留的兜底，报告里会标 method）。
+    mass = (stats or {}).get("mass")
+    if not mass:
+        mass = mass_properties(case, pairs)
+
+    # 间距：有内核就用 ComputeMinClearanceDistance 逐对解析求解（误差为零），
+    # 没有内核才退回表面采样（2000 点，带 ±xx mm 估算）。
+    progress(28, "部件间距")
+    distances = None
+    if backend is not None and hasattr(backend, "clearance"):
+        want = [(comps[i].id, comps[j].id)
+                for i in range(len(comps)) for j in range(i + 1, len(comps))]
+        try:
+            distances, _m = backend.clearance(case, want)
+        except Exception as e:                   # noqa: BLE001
+            ctx.log("warn", "内核间距计算失败，退回表面采样：%s" % e)
+            distances = None
 
     lib = _library(ctx)
     report = run_check(
         case, pairs, level="full", rules=lib.get("rules"),
         overrides=load_overrides(case.source_path),
-        geometry_stats=stats, mass=mass, sampling=SAMPLING,
+        geometry_stats=stats, mass=mass,
+        sampling=0 if distances else SAMPLING, distances=distances,
         now_iso=ctx.clock.now_iso() if ctx.clock else "",
         backend=getattr(backend, "name", "analytic-preview"),
         cancel=getattr(ctx, "cancel", None), progress=progress)
@@ -208,40 +226,44 @@ def cmd_check_set_rule(ctx, id, enabled, min, max):
 # ---------------------------------------------------------------- MassProp 对照
 
 def _massprop_worker(ctx, progress):
-    """与 OpenVSP MassProp 对照（ACC-01 的数值侧）。
+    """重新取一次内核质量属性（重建时已自动取过，这里用于"只刷质量"）。
 
-    软件侧只能做到"同参数下自己算的和内核算的一致"；
-    ACC-01 的映射正确性仍需要人用 GUI 手建 reference.vsp3，不得自证。
+    M3.5 起质量属性一律以 OpenVSP MassProp 为准，不再有自研对照版本：
+    两套数不一致时无法判断谁对，而 OpenVSP 是唯一权威。原来的
+    ACC-01「自研与内核偏差 ≤5%」随之取消，改成映射回归表（verify_mapping）。
     """
     _ensure_ctx(ctx)
     case = ctx.case
     backend = (ctx.config or {}).get("geometry_backend")
     if backend is None or not hasattr(backend, "mass_props"):
-        raise CommandError("当前几何后端不支持 MassProp 对照",
+        raise CommandError("当前几何后端不支持 MassProp",
                            code="E_BACKEND_UNAVAILABLE",
                            detail={"backend": getattr(backend, "name", "analytic-preview")},
                            fix="切换到 OpenVSP 内核后端后重试")
-    progress(10, "调用内核 MassProp")
+    progress(20, "调用内核 MassProp")
     kernel = backend.mass_props(case)
+    dom = kernel.get("domain") or {}
+    if not dom:
+        raise CommandError("内核没有返回质量属性",
+                           code="E_KERNEL_BAD_RESULT",
+                           fix="检查算例是否每个部件都有密度")
+    progress(90, "汇总")
+    state = {"mass": dom, "at": ctx.clock.now_iso() if ctx.clock else ""}
+    ctx.config["mass_state"] = state
+    ctx.emit("check.massprop", dom)
+    ctx.log("info", "质量属性：%.1f kg，重心 %s" % (
+        dom.get("total_mass_kg") or 0.0,
+        ", ".join("%.2f" % v for v in (dom.get("cg") or [])) or "—"))
+    return {"total_mass_kg": dom.get("total_mass_kg"),
+            "total_volume_m3": dom.get("total_volume_m3"),
+            "cg": dom.get("cg"),
+            "inertia": dom.get("inertia"),
+            "components": dom.get("components"),
+            "method": dom.get("method"),
+            "assumptions": dom.get("assumptions")}
 
-    progress(60, "自研质量属性")
-    from core.geometry.build import build_case
-    meshes, _stats = backend.build(case)
-    comps = [c for c in case.components if c.role in GEOM_ROLES]
-    pairs = list(zip(comps, meshes))
-    own = mass_properties(case, pairs)
 
-    progress(90, "对比")
-    from core.check import compare_mass
-    cmp = compare_mass(own, kernel)
-    ctx.config["massprop_state"] = {"compare": cmp, "at": ctx.clock.now_iso()
-                                    if ctx.clock else ""}
-    ctx.emit("check.massprop", cmp)
-    ctx.log("info", "MassProp 对照：" + cmp.get("verdict", ""))
-    return cmp
-
-
-@command("check.massprop", summary="与 OpenVSP MassProp 对照（异步）", async_=True,
+@command("check.massprop", summary="重新计算质量属性（OpenVSP MassProp，异步）", async_=True,
          returns={"task_id": str, "state": str})
 def cmd_check_massprop(ctx):
     raise RuntimeError("异步命令由分发器处理，不会直接进入 handler")

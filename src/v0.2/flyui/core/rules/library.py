@@ -161,5 +161,8 @@ def collect_facts(aero, basic, spacing_info=None, pod_gap=None):
         # 规则 R-CLOSE 用整机口径（DR-05 的判据就是整机 ≤2%）；
         # 单件超差另由 check.py 生成 X_VOLUME_DEV 提示，不去改规则口径。
         "closed_volume_deviation": basic.get("volume_deviation"),
+        # R-CLOSE 用它：未闭合部件数，0 才算闭合。
+        # 体积偏差在部件相交时必然非零，拿它判闭合会一直误报。
+        "non_closed_parts": basic.get("non_closed_parts"),
     }
     return facts

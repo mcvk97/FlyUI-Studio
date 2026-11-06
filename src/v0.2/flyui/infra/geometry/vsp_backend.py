@@ -47,15 +47,93 @@ class VspGeometryBackend:
 
     def build(self, case):
         """case -> (meshes, stats)。失败抛 KernelError，由任务层转成中文提示。"""
-        payload = self.sup.build(case.to_dict())
+        payload = self.sup.build(case.to_dict(), self._density_spec(case))
         meshes = self._to_meshes(case, payload)
         stats = self._to_stats(case, payload, meshes)
+        # 质量属性也由内核算：重建一次就有，不必再单独跑一趟
+        stats["mass"] = self._to_mass(case, payload.get("mass"))
+
         self.last_diagnostics = {
             "param_missed": payload.get("param_missed") or {},
             "param_hits": payload.get("param_hits") or {},
             "restarts": self.sup.restarts,
         }
         return meshes, stats
+
+    # ---------- 密度 ----------
+
+    def _density_spec(self, case):
+        """{component_id: {role, density, areal}}。
+
+        按 id 不按 role：两个短舱可以各自是不同材料，按角色传会互相覆盖。
+        areal 模式（薄壁件）交给内核侧折算等效密度。
+        """
+        spec = {}
+        for c in case.components:
+            rho, _src = c.effective_density()
+            areal, _asrc = c.effective_areal_mass()
+            spec[c.id] = {"role": c.role, "density": rho,
+                          "areal": areal if c.mass_mode == "areal" else None}
+        return spec
+
+    def _to_mass(self, case, raw):
+        """把内核 MassProp 结果翻成领域层的质量属性结构。
+
+        与自研版本同构（total_mass_kg / cg / inertia / components / assumptions），
+        上层（check、界面、报告）不需要分支。差别只有 `method`：
+        内核给的是 OpenVSP 的解析积分，自研给的是三角网格四面体分解。
+        """
+        if not raw:
+            return None
+        by_id = {c.id: c for c in case.components}
+        rows = []
+        total = float(raw.get("total_mass_kg") or 0.0)
+        dens = {d.get("id"): d for d in (raw.get("densities") or [])}
+        for item in raw.get("per_comp") or []:
+            comp = by_id.get(item.get("id"))
+            cg = item.get("cg")
+            mass = item.get("mass_kg") or 0.0
+            d = dens.get(item.get("id")) or {}
+            rows.append({
+                "id": item.get("id"),
+                "name": comp.name if comp else item.get("name"),
+                "role": comp.role if comp else None,
+                "material": (comp.material or "") if comp else "",
+                "material_default": not bool(comp.material) if comp else True,
+                "density": d.get("density"),
+                "density_unit": "kg/m³",
+                "density_source": "component" if comp else "kernel",
+                "mass_mode": comp.mass_mode if comp else "solid",
+                "volume_m3": round(item.get("volume_m3") or 0.0, 4),
+                "area_m2": None,
+                "mass_kg": round(mass, 3),
+                "cg": [round(v, 4) for v in cg] if cg else None,
+                "share": round(mass / total * 100.0, 1) if total > 0 else 0.0,
+                "inertia": item.get("inertia") or {},
+            })
+
+        default_density = [r["name"] for r, d in
+                           ((r, dens.get(r["id"]) or {}) for r in rows)
+                           if not d]
+        raw_cg = raw.get("cg")
+        return {
+            "total_mass_kg": round(total, 3),
+            "total_volume_m3": round(float(raw.get("total_volume_m3") or 0.0), 4),
+            # OpenVSP 3.42.3 的 MassProp 有 Total_CG 键但结果为空，
+            # 这里如实给 None，绝不用 [0,0,0] 冒充"重心在原点"。
+            "cg": [round(v, 4) for v in raw_cg] if raw_cg else None,
+            "inertia": {k: raw.get("inertia", {}).get(k) for k in ("Ixx", "Iyy", "Izz")},
+            "based_on_default_density": bool(default_density),
+            "unreliable_volume": [],
+            "components": rows,
+            "method": "openvsp-massprop",
+            "assumptions": [
+                "质量、体积、惯量由 OpenVSP MassProp 计算（与几何同一模型）",
+                "均质假设：每件一个密度，不含内部结构、设备、燃油与载荷",
+                "薄壁件按面积×面质量折算等效密度，质量正确、惯量分布为近似",
+                "OpenVSP 3.42.3 不输出全机重心与逐件重心，报告里该项留空",
+            ],
+        }
 
     # ---------- 转译 ----------
 
@@ -105,20 +183,26 @@ class VspGeometryBackend:
         stats["per_comp"] = raw.get("per_comp") or []
         return stats
 
+    def clearance(self, case, pairs):
+        """逐对最小间距。pairs: [(idA, idB)] -> ({(a,b): 距离}, method)。
+
+        距离为 0 表示表面接触或交叠（OpenVSP 不给负值，也判不了深浅）。
+        """
+        payload = self.sup.clearance(case.to_dict(), pairs)
+        out = {}
+        for row in payload.get("pairs") or []:
+            out[(row.get("a"), row.get("b"))] = row.get("min_distance_m")
+        return out, payload.get("method") or "openvsp-clearance"
+
     def mass_props(self, case):
-        """跑内核 MassProp，供 ACC-01 与自研质量属性对照。
+        """单独跑一次内核 MassProp（对照与诊断用；重建已自动包含）。
 
         密度按部件 id 传：两个短舱可以各自是不同材料，按角色传会互相覆盖。
         areal 模式（薄壁件）交给内核侧折算等效密度，这里只如实转达口径。
         """
-        spec = {}
-        for c in case.components:
-            rho, _src = c.effective_density()
-            areal, _asrc = c.effective_areal_mass()
-            spec[c.id] = {"role": c.role, "density": rho,
-                          "areal": areal if c.mass_mode == "areal" else None}
+        spec = self._density_spec(case)
         payload = self.sup.mass_props(case.to_dict(), spec)
-        payload["requested"] = spec
+        payload["domain"] = self._to_mass(case, payload)
         return payload
 
     def shutdown(self):

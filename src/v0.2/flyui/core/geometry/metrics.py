@@ -135,6 +135,10 @@ def basic_metrics(pairs, geometry_stats=None):
         "triangles": tris,
         "degenerate": deg,
         "all_closed": all_closed,
+        # 未闭合部件（M3.5 起规则 R-CLOSE 用它判）：
+        # 内核 3.42.3 的 Num_Open_Meshes_* 键存在但结果为空，只能由网格自身判。
+        "non_closed_parts": len([r for r in rows if not r["closed"]]),
+        "non_closed_names": [r["name"] for r in rows if not r["closed"]],
         "components": rows,
     }
 

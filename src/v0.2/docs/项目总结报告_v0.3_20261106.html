@@ -1,0 +1,492 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FlyUI Studio 项目总结报告 · v0.3</title>
+<style>
+  :root{
+    --ink:#1f2733; --ink2:#4a5568; --muted:#8b95a5;
+    --line:#e4e8ef; --bg:#f7f8fa; --card:#ffffff;
+    --brand:#1f4e79; --brand2:#2f6fa8; --accent:#c05621;
+    --ok:#2f7a4f; --warn:#b7791f; --bad:#b3352c;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; background:var(--bg); color:var(--ink);
+    font-family:"Segoe UI","Microsoft YaHei",-apple-system,sans-serif;
+    font-size:14.5px; line-height:1.75;
+  }
+  .wrap{max-width:980px;margin:0 auto;padding:40px 28px 80px}
+  header{
+    background:linear-gradient(135deg,#1f4e79 0%,#2f6fa8 100%);
+    color:#fff;border-radius:14px;padding:34px 36px;margin-bottom:26px;
+  }
+  header h1{margin:0 0 8px;font-size:27px;letter-spacing:.5px}
+  header .sub{opacity:.9;font-size:14px}
+  header .meta{margin-top:18px;font-size:12.5px;opacity:.8;
+    display:flex;gap:22px;flex-wrap:wrap}
+  h2{
+    font-size:19px;margin:38px 0 14px;padding-left:12px;
+    border-left:4px solid var(--brand2);line-height:1.3;
+  }
+  h3{font-size:15.5px;margin:22px 0 8px;color:var(--brand)}
+  p{margin:8px 0}
+  .card{
+    background:var(--card);border:1px solid var(--line);border-radius:10px;
+    padding:18px 20px;margin:12px 0;
+  }
+  table{
+    width:100%;border-collapse:collapse;margin:12px 0;font-size:13.5px;
+    background:var(--card);
+  }
+  th,td{padding:8px 11px;border-bottom:1px solid var(--line);text-align:left;
+    vertical-align:top}
+  th{background:#eef2f7;font-weight:600;color:var(--brand);white-space:nowrap}
+  tr:last-child td{border-bottom:none}
+  td.num{text-align:right;font-variant-numeric:tabular-nums}
+  .ok{color:var(--ok);font-weight:600}
+  .warn{color:var(--warn);font-weight:600}
+  .bad{color:var(--bad);font-weight:600}
+  code{
+    background:#eef1f6;padding:1px 5px;border-radius:4px;
+    font-family:Consolas,"Courier New",monospace;font-size:12.5px;
+    color:#243b53;
+  }
+  .kpi{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:16px 0}
+  .kpi div{
+    background:var(--card);border:1px solid var(--line);border-radius:10px;
+    padding:14px 16px;text-align:center;
+  }
+  .kpi b{display:block;font-size:22px;color:var(--brand);line-height:1.2}
+  .kpi span{font-size:12px;color:var(--muted)}
+  /* 架构分层 */
+  .layers{margin:14px 0}
+  .layer{
+    display:flex;align-items:stretch;gap:0;margin-bottom:8px;
+    border-radius:8px;overflow:hidden;border:1px solid var(--line);
+    background:var(--card);
+  }
+  .layer .tag{
+    flex:0 0 96px;display:flex;align-items:center;justify-content:center;
+    color:#fff;font-weight:600;font-size:13px;letter-spacing:.5px;
+  }
+  .layer .body{flex:1;padding:10px 14px;font-size:13px;color:var(--ink2)}
+  .layer .body b{color:var(--ink)}
+  .l1 .tag{background:#1f4e79}
+  .l2 .tag{background:#2f6fa8}
+  .l3 .tag{background:#3d8bc4}
+  .l4 .tag{background:#5aa3d2}
+  .l5 .tag{background:#7fb8dc}
+  .flow{
+    margin:16px 0;padding:14px 16px;background:#f0f5fa;border-left:3px solid var(--brand2);
+    border-radius:0 8px 8px 0;font-size:13px;color:var(--ink2);
+  }
+  .flow b{color:var(--brand)}
+  ul{margin:8px 0 8px 20px;padding:0}
+  li{margin:5px 0}
+  .note{
+    font-size:12.5px;color:var(--muted);border-top:1px dashed var(--line);
+    margin-top:26px;padding-top:14px;
+  }
+  .badge{
+    display:inline-block;font-size:11.5px;padding:1px 8px;border-radius:20px;
+    background:#eef2f7;color:var(--brand);margin-left:6px;vertical-align:1px;
+  }
+  @media print{
+    body{background:#fff}
+    .wrap{padding:0}
+    header{border-radius:0}
+    h2{break-after:avoid}
+    table{break-inside:auto}
+  }
+  @media(max-width:720px){
+    .kpi{grid-template-columns:repeat(2,1fr)}
+    .wrap{padding:20px 14px 50px}
+    header{padding:24px 20px}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>FlyUI Studio 项目总结报告</h1>
+  <div class="sub">面向 OpenVSP 微内核的中文参数化飞行器构型工作台</div>
+  <div class="meta">
+    <span>版本 v0.3.0</span>
+    <span>2026-11-06</span>
+    <span>阶段：M0–M3.5 完成，M3 界面待做</span>
+  </div>
+</header>
+
+<h2>一、一页看懂</h2>
+<div class="kpi">
+  <div><b>21/21</b><span>映射回归表</span></div>
+  <div><b>20/20</b><span>M3 验收（含内核）</span></div>
+  <div><b>350 MB</b><span>运行时（原 663）</span></div>
+  <div><b>11.4 m³</b><span>模板机体积</span></div>
+</div>
+
+<div class="card">
+  <p><b>这个软件是什么：</b>OpenVSP 的中文参数前端。用户不用去学它那 1501 个参数，填「翼展 11 m、
+  根弦 1.6 m、梢弦 0.9 m、后掠 3°」，就能得到一架几何正确、可校验、可出报告的飞机。</p>
+  <p><b>它不是什么：</b>不是另一套飞行器设计软件。几何、体积、质量、间距、导出全部由 OpenVSP 计算，
+  本项目不自研几何算法——这是 2026-11-05 定下的原则，M3.5 阶段据此重划了职责边界。</p>
+  <p><b>当前能做什么：</b>建一架 5 部件固定翼飞机（机身 / 主翼 / 平尾 / 垂尾 / 2 个短舱），
+  参数改动即时重建；几何量、质量属性、部件间距全部出自内核；8 条工程合理性规则自动判定；
+  一键写出带模型哈希的 <code>check_report.json</code>。</p>
+</div>
+
+<h2>二、架构设计</h2>
+
+<h3>2.1 五层结构</h3>
+<div class="layers">
+  <div class="layer l1">
+    <div class="tag">宿主层</div>
+    <div class="body"><b>host/</b>：Qt 主窗、3D 视口（VTK）、参数面板、部件树、数据面板、自检。
+    只做「显示与输入」，不做业务判断。</div>
+  </div>
+  <div class="layer l2">
+    <div class="tag">应用层</div>
+    <div class="body"><b>app/</b>：命令注册表、分发器、异步任务、撤销栈、引擎装配。
+    <b>授权判定只允许出现在 <code>app/dispatch.py</code> 一处</b>。</div>
+  </div>
+  <div class="layer l3">
+    <div class="tag">领域层</div>
+    <div class="body"><b>core/</b>：算例模型与参数元信息、几何量汇总、规则库判定、校验编排、
+    气动参考量。零 IO，可单测。</div>
+  </div>
+  <div class="layer l4">
+    <div class="tag">基础设施</div>
+    <div class="body"><b>infra/</b>：存档读写、OpenVSP 内核客户端、规则与报告落盘、许可实现。</div>
+  </div>
+  <div class="layer l5">
+    <div class="tag">内核</div>
+    <div class="body"><b>OpenVSP 3.42.3</b>（独立进程，Python 3.9）：建模、CompGeom、MassProp、
+    ComputeMinClearanceDistance、导出。</div>
+  </div>
+</div>
+
+<h3>2.2 数据怎么流</h3>
+<div class="flow">
+  <b>参数</b>（宿主层滑块）→ <b>命令</b>（应用层 <code>model.setParam</code>）→ <b>建模请求</b>
+  （JSON 行协议）→ <b>OpenVSP 内核进程</b> → <b>结果</b>（网格 + CompGeom + MassProp）→
+  <b>领域层汇总</b>（几何量、规则判定、校验报告）→ <b>宿主层显示</b>（3D、数据面板、报告）
+</div>
+
+<div class="card">
+  <p><b>为什么内核要独立进程：</b>OpenVSP 的 <code>_vsp.pyd</code> 绑死 <code>python39.dll</code>，
+  而宿主用 3.13 更合适；更要紧的是崩溃隔离——内核挂了宿主不受影响，实测强杀内核后 697 ms 自愈，
+  重启前后数值不漂（<code>accept_kernel.py</code> 第 6 步）。</p>
+  <p><b>为什么默认走内核：</b>M3.5 之后默认后端就是 OpenVSP。只有显式
+  <code>--backend analytic</code> 才用解析预览（给没有 OpenVSP 的机器留的兜底）。</p>
+</div>
+
+<h2>三、阶段进度</h2>
+
+<table>
+  <thead>
+    <tr><th>阶段</th><th>内容</th><th>状态</th><th>验收</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>M0</td><td>技术验证</td><td class="ok">已交付</td>
+      <td>16 项验证：13 通过 / 1 条件通过 / 1 需关注</td>
+    </tr>
+    <tr>
+      <td>M1</td><td>界面骨架</td><td class="ok">已交付</td>
+      <td>7/7；另 3D 交互 28/28、崩溃自愈 697 ms</td>
+    </tr>
+    <tr>
+      <td>M2</td><td>参数化</td><td class="ok">已交付</td>
+      <td>15/15；参数元信息 49 个零缺口、界面 12/12</td>
+    </tr>
+    <tr>
+      <td>M3</td><td>几何校验</td><td class="warn">包 1+2 已交付<br>包 3（界面）待做</td>
+      <td>18/18；含内核 20/20</td>
+    </tr>
+    <tr>
+      <td>M3.5</td><td>映射对齐 <span class="badge">新增阶段</span></td><td class="ok">10/10 完成</td>
+      <td>映射回归表 21/21</td>
+    </tr>
+    <tr>
+      <td>M4</td><td>报告生成</td><td>未开始</td><td>11 条需求</td>
+    </tr>
+    <tr>
+      <td>M5</td><td>收口交付</td><td>未开始</td><td>含授权验收、安装包</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3>3.1 本轮（M3.5）做了什么</h3>
+<table>
+  <thead><tr><th>编号</th><th>任务</th><th>结果</th></tr></thead>
+  <tbody>
+    <tr><td>M3.5-01</td><td>参数可写性普查工具</td>
+      <td>新增 <code>tools/probe_xsec.py</code>：读原值 → 写 ×1.1 → Update → 再读，区分输入与派生</td></tr>
+    <tr><td>M3.5-02</td><td>翼面映射修正</td>
+      <td>主翼面积 5.57 → <b>13.75 m²</b>（0.0%），平尾 1.74 → <b>3.69 m²</b>（0.0%）</td></tr>
+    <tr><td>M3.5-03</td><td>梢根比控制</td>
+      <td>3 截面 2 段，末段 Span 归零；段弦 1.6→1.25→0.9 连续</td></tr>
+    <tr><td>M3.5-04</td><td>垂尾 2 倍面积</td>
+      <td>关掉镜像后 TotalSpan 1.6、面积 1.600、面数 1120→560</td></tr>
+    <tr><td>M3.5-05</td><td>MAC 精确读取</td>
+      <td>主翼 1.2827 / 平尾 0.9148 / 垂尾 1.03，与梯形公式一致</td></tr>
+    <tr><td>M3.5-06</td><td>机身截面模型</td>
+      <td>4 种形状 + 逐截面尺寸；同宽高下体积 4.83～5.90 m³</td></tr>
+    <tr><td>M3.5-07</td><td>翼型映射</td>
+      <td>NACA 四位 → 弯度/弯度位置/相对厚度；12%→15% 厚度体积 +25%</td></tr>
+    <tr><td>M3.5-08</td><td>质量属性接 MassProp</td>
+      <td>随建随算 52 ms；逐件 6 行，逐件之和与总量差 <b>0.0000%</b></td></tr>
+    <tr><td>M3.5-09</td><td>间距接内核 Clearance</td>
+      <td>15 对全实测；0.05 m 场景返回 <b>0.050000</b>（自研采样给 0.0613）</td></tr>
+    <tr><td>M3.5-10</td><td>映射回归表</td>
+      <td>新增 <code>tools/verify_mapping.py</code>，<b>21/21 通过</b></td></tr>
+  </tbody>
+</table>
+
+<h2>四、四个关键突破</h2>
+
+<h3>4.1 驱动组：不切换，参数全是显示值</h3>
+<div class="card">
+  <p>OpenVSP 的翼段默认由 <b>Area / Taper</b> 驱动。此时 <code>Root_Chord</code>、<code>Tip_Chord</code>、
+  <code>Sweep</code>、<code>Dihedral</code> 都是显示值——写进去不报错、立即读回也一致，
+  <code>Update()</code> 之后被求解器算回默认（根弦跳回 4.0、后掠一直是 30°）。</p>
+  <p>这就是机翼面积只剩 40%、后掠从未生效的真正原因，也是 M2 验收漏掉它的原因：
+  验收只验了「写进去读回一致」，没验「建出来的尺寸等于用户填的数」。</p>
+  <p>正解：<code>SetDriverGroup(wing, 1, SPAN, ROOTC, TIPC_WSECT_DRIVER)</code>，组名是
+  <code>XSec_1</code>（段索引从 1 起），<code>Span</code> 是<b>半展</b>。</p>
+</div>
+
+<h3>4.2 垂尾 2 倍：镜像平面是世界坐标</h3>
+<div class="card">
+  <p>垂尾靠「机翼转 90°」实现。机翼的镜像平面是<b>世界 Y=0</b>，与 geom 是否旋转无关；
+  转 90° 后翼面的厚度方向正好也是 Y（±0.18 m），于是镜像出来的那片<b>与自身重合</b>——
+  STL 出现成对重复三角形，CompGeom 按两片算。</p>
+  <p>这不是"几何建错"，而是"镜像方式不对"。关掉 <code>Sym_Planar_Flag</code> 后
+  TotalSpan 从 3.2 回到 1.6，面积 3.2 → 1.600，面数 1120 → 560。</p>
+</div>
+
+<h3>4.3 质量属性：内核有数，但有三个坑</h3>
+<div class="card">
+  <ol style="margin:6px 0 0 20px">
+    <li><code>Total_CG</code> / <code>Comp_CG</code> 键存在但<b>结果为空</b>——3.42.3 不输出重心。
+      所以 <code>cg</code> 如实给 <code>None</code>，不用 <code>[0,0,0]</code> 冒充。</li>
+    <li><code>Comp_ID</code> 的数量是 <code>Comp_Name</code> 的两倍（16 : 8），按 ID 对不回部件。
+      解法：建模时给每个 geom 唯一名（<code>c0_fuselage</code>），按名分组。</li>
+    <li>对称翼面被拆成左右两个 mesh，每个 mesh 出一行，照抄会让主翼出现两次、各占一半质量。
+      按唯一名合并成一件。</li>
+  </ol>
+</div>
+
+<h3>4.4 映射回归表：只看几何后果</h3>
+<div class="card">
+  <p>新增 <code>tools/verify_mapping.py</code>。它不看参数读回值，而是每个参数建出来量一遍：
+  机身长宽高量包围盒、翼展量 TotalSpan、根弦量根截面附近的顶点跨度、后掠角量翼根与翼尖前缘的 x 差。</p>
+  <p>结果 21 项全部通过，参数级判定偏差 0.00%～0.73%。这张表成了之后每次改映射的守门人。</p>
+  <p style="color:var(--muted);font-size:13px">写这张表时自己也踩了三个坑：梯形翼的 x 跨度由根弦决定
+  （不是根弦+后掠）；垂尾后掠反算的力臂是整高（用半展会算成 39°）；
+  水平翼的根截面在展向中点而不是最低点。</p>
+</div>
+
+<h2>五、当前能力清单</h2>
+
+<table>
+  <thead><tr><th>类别</th><th>能力</th><th>数据来源</th></tr></thead>
+  <tbody>
+    <tr>
+      <td rowspan="4">几何</td>
+      <td>机身：长度、最大宽高、截面形状（椭圆 / 圆 / 圆角矩形 / 超椭圆）、截面数、头尾锥比例</td>
+      <td>OpenVSP FUSELAGE</td>
+    </tr>
+    <tr><td>翼面：展长（垂尾为高度）、根弦、梢弦、后掠、上反、扭转、NACA 四位翼型</td>
+      <td>OpenVSP WING + 驱动组</td></tr>
+    <tr><td>短舱：长度、最大直径、三向定位</td><td>OpenVSP POD</td></tr>
+    <tr><td>部件定位、旋转；机长改动机翼/尾翼/短舱纵向按比例联动</td><td>XForm</td></tr>
+
+    <tr>
+      <td rowspan="5">校验</td>
+      <td>几何量：湿面积、封闭体积、包围盒、包络尺寸、三角面数、退化面、未闭合部件</td>
+      <td>CompGeom + 网格</td>
+    </tr>
+    <tr><td>气动参考量：S_ref、MAC、展弦比、梢根比、尾容量 V_H / V_V、翼载</td>
+      <td>截面参数梯形积分</td></tr>
+    <tr><td>质量属性：总质量、逐件质量与占比、三向惯量、总体积</td>
+      <td>MassProp</td></tr>
+    <tr><td>部件间距：逐对最小距离（15 对），穿透判定 + 结构连接白名单</td>
+      <td>ComputeMinClearanceDistance</td></tr>
+    <tr><td>规则库 8 条：展弦比、梢根比、后掠、上反、尾容量 H/V、短舱间距、网格闭合性；
+      三级分级、每条带依据出处、阈值可配、可整体关闭</td>
+      <td>assets/rules/*.json</td></tr>
+
+    <tr>
+      <td rowspan="2">产物</td>
+      <td><code>Check/check_report.json</code>：含模型哈希、方法标识、假设清单；
+      改参数后拒绝写出，<code>force</code> 才可标过期写</td>
+      <td>core/check.py</td>
+    </tr>
+    <tr><td>STL 网格逐件导出（3D 视口与下游共用）</td><td>内核导出</td></tr>
+  </tbody>
+</table>
+
+<h2>六、依赖与体积</h2>
+
+<table>
+  <thead><tr><th>项</th><th class="num">裁剪前</th><th class="num">裁剪后</th><th>说明</th></tr></thead>
+  <tbody>
+    <tr><td>VTK 原生 DLL</td><td class="num">265 MB</td><td class="num">140 MB</td>
+      <td>按 PE 导入表算闭包，保留 65 个、删 159 个</td></tr>
+    <tr><td>VTK Python 绑定</td><td class="num">49 MB</td><td class="num">30 MB</td>
+      <td>153 个 .pyd 只留 20 个实际加载的</td></tr>
+    <tr><td>PySide6</td><td class="num">198 MB</td><td class="num">98 MB</td>
+      <td>删 QML / 翻译 / 类型存根 / 未加载模块</td></tr>
+    <tr><td>matplotlib + Pillow + fontTools</td><td class="num">37 MB</td><td class="num">0</td>
+      <td>产品不用</td></tr>
+    <tr><td>numpy</td><td class="num">61 MB</td><td class="num">0</td>
+      <td>仅旧版自研采样用；删后走纯 Python 回退，结果相同</td></tr>
+    <tr><td>pip / setuptools / tzdata 等</td><td class="num">12 MB</td><td class="num">0</td>
+      <td>运行不需要</td></tr>
+    <tr><td><b>runtime 合计</b></td><td class="num"><b>663 MB</b></td><td class="num"><b>350 MB</b></td>
+      <td>省 313 MB（47%），裁剪后跑过全量回归</td></tr>
+    <tr><td>OpenVSP 安装目录</td><td class="num">130 MB</td><td class="num">130 MB</td>
+      <td>不动</td></tr>
+  </tbody>
+</table>
+
+<div class="card">
+  <p><b>裁剪方法：</b>不靠猜模块名，而是从源码真正 import 的 15 个 VTK 模块出发，解析
+  <code>.pyd</code> 的 PE 导入表求依赖闭包，只保留闭包内的 DLL。脚本
+  <code>tools/trim_deps.py</code>，清单存档 <code>docs/依赖裁剪清单_20261106.json</code>。</p>
+  <p><b>恢复方式：</b>网盘原始 zip 是完整包，删掉本地 runtime 重新解压即可。</p>
+</div>
+
+<h2>七、验收现状</h2>
+
+<table>
+  <thead><tr><th>验收项</th><th>命令</th><th class="num">结果</th></tr></thead>
+  <tbody>
+    <tr><td>映射回归表</td><td><code>tools/verify_mapping.py</code></td><td class="num ok">21/21</td></tr>
+    <tr><td>M1 主链路</td><td><code>tools/accept.py</code></td><td class="num ok">7/7</td></tr>
+    <tr><td>M2 参数化</td><td><code>tools/accept_m2.py</code></td><td class="num ok">15/15</td></tr>
+    <tr><td>M3 几何校验</td><td><code>tools/accept_m3.py</code></td><td class="num ok">18/18</td></tr>
+    <tr><td>M3 + 内核质量属性</td><td><code>tools/accept_m3.py --kernel</code></td><td class="num ok">20/20</td></tr>
+    <tr><td>内核链路</td><td><code>tools/accept_kernel.py</code></td><td class="num ok">7/7</td></tr>
+    <tr><td>界面环境自检</td><td><code>main.py --selftest</code></td><td class="num ok">33/33</td></tr>
+    <tr><td>界面交互（含 3D）</td><td><code>tools/ui_check.py</code></td><td class="num ok">12/12</td></tr>
+    <tr><td>无界面主链路</td><td><code>main.py --headless-demo</code></td><td class="num ok">11 步</td></tr>
+  </tbody>
+</table>
+
+<h2>八、已知限制</h2>
+
+<table>
+  <thead><tr><th>限制</th><th>影响</th><th>状态</th></tr></thead>
+  <tbody>
+    <tr>
+      <td><b>全机重心拿不到</b></td>
+      <td>MassProp 的 <code>Total_CG</code> 键存在但结果为空，报告里该项留空</td>
+      <td class="warn">待决：留空 / 另找途径</td>
+    </tr>
+    <tr>
+      <td><b>短舱位置偏出翼外</b></td>
+      <td>pod 的 Y 位置未与翼展联动，实测离机身 2.2 m，3D 里能看出来</td>
+      <td class="warn">下一轮修</td>
+    </tr>
+    <tr>
+      <td>机身站位由 OpenVSP 均分</td>
+      <td><code>XLocPercent</code> 是派生量，改不了站位；只能加截面数。
+        逐截面的形状与尺寸已开放</td>
+      <td>已知，可接受</td>
+    </tr>
+    <tr>
+      <td>圆截面宽高取平均</td>
+      <td>填 1.15×1.55 会建成 1.35×1.35——圆只有一个直径，这是形状约束</td>
+      <td>已知</td>
+    </tr>
+    <tr>
+      <td>翼型只支持 NACA 四位</td>
+      <td>未接翼型文件（<code>XS_FILE_AIRFOIL</code>），非四位名称会走默认翼型并给警告</td>
+      <td>已知</td>
+    </tr>
+    <tr>
+      <td>自研几何模块仍在</td>
+      <td><code>build.py</code> / <code>massprop.py</code> / <code>spacing.py</code> /
+        <code>analytic_backend.py</code> 只服务 <code>--backend analytic</code> 兜底路径。
+        删掉之后没有 OpenVSP 的机器打不开软件，四个验收脚本也要全部改走内核（秒级→分钟级）</td>
+      <td class="warn">待决</td>
+    </tr>
+    <tr>
+      <td>授权无验签</td>
+      <td>只有骨架：无 Ed25519 验签、无设备指纹、无宽限期；AC-12 第②项目前判不了</td>
+      <td class="warn">M5 前补</td>
+    </tr>
+    <tr>
+      <td>只在单台 Win11 验证</td>
+      <td>未做 5 机闭环（AC-10）</td>
+      <td class="warn">M5 前补</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>九、待决事项</h2>
+
+<table>
+  <thead><tr><th>#</th><th>事项</th><th>选项</th><th>影响</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>1</td>
+      <td>自研几何模块是否彻底删除</td>
+      <td>A 删 / B 保留作兜底 / C 只留 massprop 作回归对照</td>
+      <td>删了之后无 OpenVSP 打不开软件；不删则仓库里一直有两套算法</td>
+    </tr>
+    <tr>
+      <td>2</td>
+      <td>全机重心怎么办</td>
+      <td>A 报告留空 / B 用质量加权的部件包围盒中心近似 / C 另做一次 Proj 或切片分析</td>
+      <td>重心是工程必需项，留空会削弱报告可用性</td>
+    </tr>
+    <tr>
+      <td>3</td>
+      <td>默认模板尾翼力臂</td>
+      <td>平尾后缘伸出机尾 0.22 m、垂尾 0.57 m，数值由用户定</td>
+      <td>现在以提示暴露，不阻断</td>
+    </tr>
+    <tr>
+      <td>4</td>
+      <td>版本档位（免费 / 专业 / 企业）</td>
+      <td>Q-14，影响授权分级实现</td>
+      <td>M5 前必须定</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>十、下一阶段</h2>
+
+<div class="card">
+  <h3 style="margin-top:0">M3 包 3 · 校验界面（建议先做）</h3>
+  <p>数据侧已经全部换成内核口径，现在做界面才不会把错的数显示得更清楚。三件事：</p>
+  <ul>
+    <li><b>校验面板四组表格</b>：几何量 / 质量气动 / 间距 / 规则，颜色+图标双通道分级</li>
+    <li><b>连接关系编辑</b>：命令层已有 <code>addConnection</code>，界面还没有入口</li>
+    <li><b>告警定位</b>：点告警飞到对应部件</li>
+  </ul>
+
+  <h3>M4 · 报告生成</h3>
+  <p>中文技术报告（HTML/PDF），把 <code>check_report.json</code> 变成人读的文档。
+  需要先解决三件事：重心（见待决 2）、模板的力臂数值、报告级 TeX 的真实长文复测。</p>
+
+  <h3>M5 · 收口交付</h3>
+  <p>安装包（当前依赖 350 MB + OpenVSP 130 MB）、代码签名证书（有采购周期，需提前
+  4 周启动）、授权验签、5 机闭环。</p>
+</div>
+
+<p class="note">
+  报告依据：<code>src/v0.2/docs/</code> 下的阶段记录（M0 技术验证计划、M1 补项与内核接入、
+  M2 参数化、M3 几何校验、M3.5 映射对齐、架构评审、OpenVSP 能力总表），
+  以及本轮的验收输出与依赖裁剪清单。所有数字均来自实际运行，未做估算。
+</p>
+
+</div>
+</body>
+</html>

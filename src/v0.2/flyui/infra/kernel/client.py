@@ -286,12 +286,32 @@ class KernelSupervisor:
             self._on_event("kernel.restarted", {"count": self.restarts})
         self._booted_once = True
 
-    def build(self, case_dict, timeout=None):
+    def build(self, case_dict, densities=None, timeout=None):
+        """densities: {component_id: {role, density, areal}}，给了就顺带跑 MassProp。"""
         last = None
         for attempt in range(2):        # 一次重试足够：崩溃通常由单次异常输入触发
             try:
                 self.ensure()
-                return self.client.call(P.CMD_BUILD, timeout=timeout, case=case_dict)
+                return self.client.call(P.CMD_BUILD, timeout=timeout,
+                                        case=case_dict, densities=densities)
+            except KernelError as e:
+                last = e
+                self.last_error = e
+                if e.code in (P.E_KERNEL_CRASH, P.E_KERNEL_TIMEOUT) and attempt == 0:
+                    self.restarts += 1
+                    self._on_event("kernel.restarting", {"reason": e.message})
+                    continue
+                raise
+        raise last
+
+    def clearance(self, case_dict, pairs, timeout=None):
+        """逐对最小间距。pairs 是 [(idA, idB)]，返回与 build 相同的重试策略。"""
+        last = None
+        for attempt in range(2):
+            try:
+                self.ensure()
+                return self.client.call(P.CMD_CLEARANCE, timeout=timeout,
+                                        case=case_dict, pairs=[list(p) for p in pairs])
             except KernelError as e:
                 last = e
                 self.last_error = e

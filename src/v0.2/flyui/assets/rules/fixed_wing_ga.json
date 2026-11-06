@@ -2,7 +2,9 @@
   "schemaVersion": "1.0",
   "id": "fixed_wing_ga",
   "name": "常规布局固定翼（通用飞机）",
-  "appliesTo": ["ga"],
+  "appliesTo": [
+    "ga"
+  ],
   "disclaimer": "以下阈值均为工程经验值，只用于提示“值得复核”，不构成合格判定。",
   "rules": [
     {
@@ -104,16 +106,16 @@
     },
     {
       "id": "R-CLOSE",
-      "name": "几何闭合性",
+      "name": "网格闭合性",
       "level": "error",
-      "target": "closed_volume_deviation",
-      "type": "abs_max",
-      "max": 0.02,
-      "unit": "",
-      "digits": 4,
-      "basis": "内核 CompGeom 体积与网格反算体积的相对偏差应 ≤2%；超差说明网格丢失面或自交",
-      "source": "DR-05 规则表（几何闭合性判据）",
-      "advice": "检查网格导出与曲面片，必要时降低分段数重试"
+      "target": "non_closed_parts",
+      "type": "max",
+      "max": 0,
+      "unit": "个",
+      "digits": 0,
+      "basis": "未闭合的部件数应为 0；存在开放曲面时网格体积与质量都不可信",
+      "source": "三角网格边配对（每条无向边恰好属于 2 个三角形）+ DR-05 几何闭合性判据",
+      "advice": "检查该部件的曲面片与导出选项；网格不闭合时体积与质量都不可信"
     }
   ]
 }

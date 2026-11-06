@@ -165,6 +165,82 @@ def check_interference_sampled(case, bboxes, meshes, sampling=2000,
     return issues, pairs, info
 
 
+def check_interference_kernel(case, bboxes, distances, threshold=None,
+                             include_declared=True):
+    """DR-03 完整间距检测（内核版）。返回 (issues, pairs, method_info)。
+
+    distances: {(idA, idB): 米}，由 OpenVSP ComputeMinClearanceDistance 实测。
+    与采样版的差别只有一点：距离是解析求出来的，没有"误差 ±xx mm"这一说，
+    所以 uncertainty 恒为 0，告警文案里不再带估算区间。
+
+    相交时内核返回 0.0，分不清"刚好贴合"和"插进去 10 cm"，
+    因此只判"是否接触/交叠"，不给重叠体积——与 DR-03 的口径一致。
+    """
+    from core.geometry.spacing import default_threshold
+
+    ids = [c.id for c in case.components if c.id in bboxes]
+    by_id = {c.id: c for c in case.components}
+    connected = case.connected_pairs()
+    thr = float(threshold) if threshold else default_threshold(case)
+    eps = 1e-6                       # 1 µm：内核返回 0 就是接触
+
+    pairs, issues = [], []
+    for i in range(len(ids)):
+        for j in range(i + 1, len(ids)):
+            ia, ib = ids[i], ids[j]
+            ca, cb = by_id[ia], by_id[ib]
+            declared = frozenset((ia, ib)) in connected
+            d = distances.get((ia, ib))
+            if d is None:
+                d = distances.get((ib, ia))
+            if d is None:
+                continue
+
+            rec = {
+                "a": ia, "b": ib, "a_name": ca.name, "b_name": cb.name,
+                "min_distance_m": round(float(d), 6),
+                "threshold_m": round(thr, 6),
+                "penetration": float(d) <= eps,
+                "below_threshold": float(d) <= thr,
+                "declared": declared,
+                "uncertainty_m": 0.0,
+                "method": "openvsp-clearance",
+            }
+            if declared and not include_declared:
+                continue
+            pairs.append(rec)
+            if declared:
+                continue
+
+            if rec["penetration"]:
+                issues.append({
+                    "kind": "interference", "severity": "error",
+                    "code": "X_OVERLAP",
+                    "ids": [ia, ib], "names": [ca.name, cb.name],
+                    "text": f"{ca.name} 与 {cb.name} 表面接触或交叠"
+                            f"（内核最小间距 {rec['min_distance_m']:.4f} m）",
+                    "detail": {"min_distance_m": rec["min_distance_m"],
+                               "method": "openvsp-clearance"},
+                    "fix": "确属结构性相交时，声明“结构连接”；否则调整安装位置",
+                })
+            elif rec["below_threshold"]:
+                issues.append({
+                    "kind": "interference", "severity": "warn",
+                    "code": "X_SPACING",
+                    "ids": [ia, ib], "names": [ca.name, cb.name],
+                    "text": f"{ca.name} 与 {cb.name} 间距 "
+                            f"{rec['min_distance_m']:.3f} / {thr:.3f} m",
+                    "detail": {"min_distance_m": rec["min_distance_m"],
+                               "threshold_m": thr,
+                               "method": "openvsp-clearance"},
+                    "fix": "调整安装位置或放宽阈值（阈值可在规则设置中修改）",
+                })
+
+    info = {"method": "openvsp-clearance", "threshold_m": round(thr, 4),
+            "uncertainty_m": 0.0, "pairs_checked": len(pairs)}
+    return issues, pairs, info
+
+
 # ---------------------------------------------------------------- 组合参数
 
 def _tail_end(case, wing, tail):
@@ -240,12 +316,19 @@ def _summarize(issues, method, extra=None):
 
 
 def check_all(case, bboxes, meshes=None, sampling=0, threshold=None,
-              cancel=None, progress=None):
+              cancel=None, progress=None, distances=None):
     """统一入口。
 
-    sampling=0（或没给 meshes）→ 包围盒粗判，与 M2 行为完全一致；
-    sampling>0 且给了 meshes → DR-03 完整检测，返回额外带上 pairs 明细。
+    distances 给了 → 内核解析间距（最准，M3.5 起的默认完整校验路径）；
+    sampling>0 且给了 meshes → 自研表面采样（解析预览后端兜底）；
+    都没有 → 包围盒粗判，与 M2 行为完全一致。
     """
+    if distances:
+        issues, pairs, info = check_interference_kernel(
+            case, bboxes, distances, threshold=threshold)
+        issues = issues + check_param_sanity(case)
+        return _summarize(issues, info["method"],
+                          {"pairs": pairs, "check_info": info})
     if sampling and meshes:
         issues, pairs, info = check_interference_sampled(
             case, bboxes, meshes, sampling=sampling, threshold=threshold,

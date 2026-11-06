@@ -61,7 +61,7 @@ def pod_gap_ratio(pairs, case):
         return None
     best = None
     for p in pairs:
-        if p.get("declared") == "structural":
+        if p.get("declared"):        # "structural" 字符串与布尔两种来源都要认
             continue
         if p["a"] not in pod_ids and p["b"] not in pod_ids:
             continue
@@ -77,11 +77,13 @@ def pod_gap_ratio(pairs, case):
 def run_check(case, pairs, *, level="full", rules=None, overrides=None,
               geometry_stats=None, mass=None, sampling=2000,
               threshold=None, now_iso="", backend="analytic-preview",
-              interference=None, cancel=None, progress=None):
+              interference=None, cancel=None, progress=None, distances=None):
     """执行一次校验并返回 check_report 结构。
 
     pairs: [(Component, Mesh)]；level="light" 时不做采样，pairs 里的间距明细为空。
     interference: 已经算好的粗判结果（重建流程里刚算过，不必再算一遍）。
+    distances: {(idA, idB): 米}，由 OpenVSP 内核解析求出。给了它就用内核口径，
+               不再走表面采样（采样只是没有内核时的兜底）。
     """
     if progress is not None:
         progress(5, "几何量")
@@ -101,8 +103,9 @@ def run_check(case, pairs, *, level="full", rules=None, overrides=None,
         sampling_n = sampling if level == "full" else 0
         interference = check_all(
             case, bboxes,
-            meshes={c.id: m for c, m in pairs} if sampling_n else None,
-            sampling=sampling_n, threshold=threshold, cancel=cancel,
+            meshes={c.id: m for c, m in pairs} if sampling_n and not distances else None,
+            sampling=0 if distances else sampling_n, threshold=threshold, cancel=cancel,
+            distances=distances,
             progress=(lambda pct, msg: progress(35 + int(pct * 0.45), msg))
             if progress is not None else None)
 
@@ -116,7 +119,7 @@ def run_check(case, pairs, *, level="full", rules=None, overrides=None,
     assumptions = list(mass.get("assumptions") or [])
     pods = {c.id for c in case.components if c.role == "pod"}
     declared_pod = [p for p in (interference.get("pairs") or [])
-                    if p.get("declared") == "structural"
+                    if p.get("declared")
                     and (p["a"] in pods or p["b"] in pods)]
     if declared_pod:
         assumptions.append("短舱与翼面已声明结构连接，间距规则不参与判定（仅记录实测间距）")
@@ -149,7 +152,7 @@ def run_check(case, pairs, *, level="full", rules=None, overrides=None,
         "backend": backend,
         "method": {
             "interference": interference.get("method", "aabb"),
-            "mass": "uniform-density",
+            "mass": mass.get("method") or "uniform-density",
             "mac": "trapezoid",
             "sampling": (interference.get("check_info") or {}).get(
                 "sampling", sampling if level == "full" else 0),

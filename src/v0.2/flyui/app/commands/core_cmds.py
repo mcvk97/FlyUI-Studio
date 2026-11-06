@@ -394,11 +394,14 @@ def _build_worker(ctx, progress):
     progress(70, "质量属性")
     comps = [c for c in ctx.case.components if c.role in GEOM_ROLES]
     pairs = list(zip(comps, meshes))
-    try:
-        mass = mass_properties(ctx.case, pairs)
-    except Exception as e:                       # 质量属性算不出来不能拖垮重建
-        mass = {"error": f"{type(e).__name__}: {e}", "components": [],
-                "total_mass_kg": 0.0, "cg": [0, 0, 0]}
+    # 内核（OpenVSP）在建模时就把 MassProp 算完了；只有解析预览后端没有这个能力。
+    mass = (stats or {}).get("mass")
+    if not mass:
+        try:
+            mass = mass_properties(ctx.case, pairs)
+        except Exception as e:                   # 质量属性算不出来不能拖垮重建
+            mass = {"error": f"{type(e).__name__}: {e}", "components": [],
+                    "total_mass_kg": 0.0, "cg": [0, 0, 0]}
     progress(85, "穿模粗判")
     bboxes = {c.id: m.bbox() for c, m in pairs}
     interference = check_interference_all(ctx.case, bboxes)
@@ -408,9 +411,15 @@ def _build_worker(ctx, progress):
     stale = base_rev != ctx.case.revision
     backend_name = getattr(backend, "name", "analytic-preview")
     warnings = []
-    if backend_name.startswith("openvsp") and any(
-            "airfoil" in c.params for c in ctx.case.components):
-        warnings.append("内核后端暂未映射翼型参数，几何按内核默认翼型生成")
+    # 内核侧已映射 NACA 四位（弯度/弯度位置/相对厚度），其它翼型名称走默认翼型
+    if backend_name.startswith("openvsp"):
+        import re
+        pat = re.compile(r"^NACA\s*\d{4}$")
+        odd = [c.name for c in ctx.case.components
+               if str(c.params.get("airfoil") or "").strip()
+               and not pat.match(str(c.params.get("airfoil")).strip().upper())]
+        if odd:
+            warnings.append("非 NACA 四位翼型（%s）按默认翼型生成" % "、".join(odd))
     result = {
         "revision": ctx.case.revision,
         "input_revision": base_rev,

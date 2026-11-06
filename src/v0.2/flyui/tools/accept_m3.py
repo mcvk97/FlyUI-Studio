@@ -320,25 +320,25 @@ def run_all(include_kernel=False):
         eng.new_case("M3 对照", "ga", os.path.join(tmp, "算例 对照"))
         r = eng.call("check.massprop")
         if not r["ok"]:
-            step(19, "MassProp 对照（ACC-01 数值侧）", False,
+            step(19, "质量属性（OpenVSP MassProp）", False,
                  f"调用失败：{r['error']['message']}")
+            step(20, "质量属性自洽（逐件之和 = 总量）", False, "上一步失败")
         else:
-            cmp = _wait(eng, r["result"]["task_id"], 180)
-            items = {x["name"]: x for x in cmp.get("items") or []}
-            ok_mass = abs(items["总质量"]["rel"]) <= 0.05
-            ok_vol = abs(items["总体积"]["rel"]) <= 0.05
-            step(19, "MassProp 对照：质量与体积偏差 ≤5%（ACC-01 数值侧）",
-                 ok_mass and ok_vol,
-                 f"质量 {items['总质量']['rel'] * 100:+.3f}% · "
-                 f"体积 {items['总体积']['rel'] * 100:+.3f}%（判据 ≤5%）",
-                 {"items": cmp.get("items"), "verdict": cmp.get("verdict")})
-            ixx = items.get("绕重心 Ixx", {})
-            step(20, "MassProp 对照：三向惯量偏差 ≤5%",
-                 all(abs(items[k]["rel"]) <= 0.05
-                     for k in ("绕重心 Ixx", "绕重心 Iyy", "绕重心 Izz")),
-                 f"Ixx {ixx.get('rel', 0) * 100:+.2f}% · "
-                 f"Iyy {items['绕重心 Iyy']['rel'] * 100:+.2f}% · "
-                 f"Izz {items['绕重心 Izz']['rel'] * 100:+.2f}%（判据 ≤5%）")
+            res = _wait(eng, r["result"]["task_id"], 180)
+            rows = res.get("components") or []
+            total = float(res.get("total_mass_kg") or 0.0)
+            summed = sum(float(x.get("mass_kg") or 0.0) for x in rows)
+            ok1 = total > 0 and len(rows) >= 5
+            step(19, "质量属性由 OpenVSP MassProp 计算（M3.5-08）",
+                 ok1, f"总质量 {total:.1f} kg，{len(rows)} 个部件，"
+                      f"方法 {res.get('method')}",
+                 {"total_mass_kg": total,
+                  "components": [{"name": x.get("name"), "mass_kg": x.get("mass_kg")}
+                                 for x in rows]})
+            rel = abs(summed - total) / total if total > 0 else 1.0
+            step(20, "质量属性自洽：逐件之和等于总量（判据 ≤0.5%）",
+                 rel <= 0.005, f"逐件合计 {summed:.6f} / 总量 {total:.6f}"
+                               f"（差 {rel * 100:+.4f}%）")
 
     ok_all = all(x["ok"] for x in results)
     out = {"summary": {
