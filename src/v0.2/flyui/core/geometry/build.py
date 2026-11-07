@@ -191,16 +191,21 @@ def build_fuselage(comp):
     """机身：沿 X 放样的超椭圆截面序列（机头在 x=0）。"""
     p = comp.params
     L = p["length"]
-    W = p["max_width"]
-    H = p["max_height"]
-    nose = p["nose_ratio"]
-    tail = p["tail_ratio"]
-    ns = max(3, int(p["n_sections"]))
+    # 头尾比例参数已删（2026-11-07）：收缩曲线退化为内部常量，
+    # 外形完全由逐截面宽高决定。这里仍需要一条基准曲线来放样，
+    # 所以用与 OpenVSP 路径同一套常量（默认构型外形不变）。
+    from core.model.case import FUSELAGE_TAPER, fuselage_size_fallback
+    nose, tail = FUSELAGE_TAPER
+    # 「最大宽度/最大高度」已删成内部常量：基准宽高改由逐截面取最宽/最高的一截，
+    # 与内核路径同一口径。这样解析后端和 OpenVSP 后端看到的是同一个外形来源。
+    W, H = fuselage_size_fallback(p)
+    # 截面数与原 OpenVSP 路径同一口径（sec_count）；n_sections 已废弃
+    ns = max(3, int(p.get("sec_count", 3) or 3))
 
     # 站位：0 → 1，前段密、后段稀
     xs = [0.0, nose * 0.55, nose, 0.5, 1 - tail, 1.0]
     xs = sorted(set(round(v, 6) for v in xs))
-    # 补充到 n_sections 个
+    # 补充到 sec_count 个
     while len(xs) < ns:
         gaps = [(xs[i + 1] - xs[i], i) for i in range(len(xs) - 1)]
         gap, i = max(gaps)
@@ -220,11 +225,23 @@ def build_fuselage(comp):
     mesh = Mesh(comp.name, (L / 2.0, 0.0, 0.0))
     mesh.role = comp.role
     rings = []
+    # 中间截面的位置/宽高以逐截面参数为准（顺序与界面上的 #0 #1 #2 一致）
+    mids = [(i, p.get("sec%d_xloc" % i), p.get("sec%d_width" % i),
+             p.get("sec%d_height" % i))
+            for i in range(1, max(1, ns) + 1)]
+    mids = [(i, x, w_, h_) for (i, x, w_, h_) in mids if x is not None]
+    mids.sort(key=lambda r: r[1])
     for t in xs:
         s = scale(t)
         x = t * L
         ws = W * s
         hs = H * s
+        # 若该站位正好有逐截面参数，用参数值覆盖基准曲线
+        for _i, mx, mw, mh in mids:
+            if abs(float(mx) - t) < 1e-3:
+                ws = float(mw) if mw is not None else ws
+                hs = float(mh) if mh is not None else hs
+                break
         # 中段吃水：机腹稍平
         ring = []
         for (dy, dz) in _ulaw(ws, hs, N_FUSE_CIRC):
@@ -340,8 +357,11 @@ def build_pod(comp):
     p = comp.params
     L = p["length"]
     D = p["max_diameter"]
-    nr = p["nose_ratio"]
-    tr = p["tail_ratio"]
+    # 头尾收缩比已从界面移除（OpenVSP 的 POD 只有 Length + FineRatio，
+    # 这两个参数在内核路径下永远读不到）。解析兜底后端仍用它们塑形，
+    # 但按"可选参数"处理：旧算例里可能还留着，新算例则没有。
+    nr = p.get("nose_ratio", 0.35)
+    tr = p.get("tail_ratio", 0.55)
     x0 = p["x_pos"]
     y0 = p["y_pos"]
     z0 = p["z_pos"]
@@ -379,8 +399,38 @@ def build_pod(comp):
     return mesh
 
 
+def build_prop(comp):
+    """螺旋桨的**解析预览**：一片扫掠桨盘（薄圆柱），不是真实桨叶。
+
+    为什么不做真桨叶：桨叶是 OpenVSP PROP 的专有曲面（逐站位半径/弦长/扭转曲线
+    加上厚度曲线），自研一份就等于另写一套几何内核，违反"OpenVSP 是唯一权威"。
+    解析后端本来就是"没有 OpenVSP 时的降级预览"，这里只画扫掠圆，
+    让用户至少能看到桨盘的位置与直径；真实桨叶只在 OpenVSP 后端出现。
+    """
+    p = comp.params
+    D = float(p.get("max_diameter", 1.9))
+    x0 = float(p.get("x_pos", 3.6))
+    y0 = float(p.get("y_pos", 3.2))
+    z0 = float(p.get("z_pos", -0.15))
+    r = D / 2.0
+    thick = max(0.01, D * 0.04)          # 桨盘厚度按直径取，纯为了看得见
+    mesh = Mesh(comp.name, (x0, y0, z0))
+    mesh.role = comp.role
+    n = 48
+    rings = []
+    for xi in (x0 - thick / 2.0, x0 + thick / 2.0):
+        ring = []
+        for i in range(n):
+            a = 2.0 * math.pi * i / n
+            ring.append(mesh.add_point(xi, y0 + r * math.cos(a), z0 + r * math.sin(a)))
+        rings.append(ring)
+    _loft_rings(mesh, rings, closed=True)
+    return mesh
+
+
 BUILDERS = {"fuselage": build_fuselage, "wing": build_wing, "pod": build_pod,
-            "main_wing": build_wing, "htail": build_wing, "vtail": build_wing}
+            "main_wing": build_wing, "htail": build_wing, "vtail": build_wing,
+            "propeller": build_prop}
 
 
 def build_component(comp):

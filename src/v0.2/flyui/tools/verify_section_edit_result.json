@@ -1,0 +1,77 @@
+[
+ {
+  "title": "第2站位形状已改（圆角矩形）",
+  "ok": true,
+  "detail": "shapes=[0, 2, 4, 2, 0]"
+ },
+ {
+  "title": "其他站位形状未受影响",
+  "ok": true,
+  "detail": "shapes=[0, 2, 4, 2, 0]"
+ },
+ {
+  "title": "命中记录含逐站位形状",
+  "ok": true,
+  "detail": "hits.xsec_shape=True"
+ },
+ {
+  "title": "各站位宽度与设定一致",
+  "ok": true,
+  "detail": "measured=[1.0, 2.0, 3.0] want=[1.0, 2.0, 3.0]"
+ },
+ {
+  "title": "站位与设定一致",
+  "ok": true,
+  "detail": "got=[0.2, 0.45, 0.8] want=[0.2, 0.45, 0.8]"
+ },
+ {
+  "title": "第2站位抬高 1 m 后 Z 位置确实变了",
+  "ok": true,
+  "detail": "z_center 0.0 -> 1.0"
+ },
+ {
+  "title": "内核记录命中 zoff",
+  "ok": true,
+  "detail": "hits.zoff=True"
+ },
+ {
+  "title": "未改偏心的站位不受影响",
+  "ok": true,
+  "detail": "0.0 -> 0.0"
+ },
+ {
+  "title": "第2段翼型已命中",
+  "ok": true,
+  "detail": "hits.segment_airfoil=[2]"
+ },
+ {
+  "title": "交界站位厚度弦长比变成 15%（第2段翼型）",
+  "ok": true,
+  "detail": "base=0.12085831895280004 thick=0.15016538286288006"
+ },
+ {
+  "title": "根部站位仍是 12%（未被带偏）",
+  "ok": true,
+  "detail": "base=0.12085831895624997 thick=0.12085831895624997"
+ },
+ {
+  "title": "3 站位 → 5 个截面（首尾各一个尖头）",
+  "ok": true,
+  "detail": "n=5"
+ },
+ {
+  "title": "4 站位 → 6 个截面",
+  "ok": true,
+  "detail": "n=6"
+ },
+ {
+  "title": "加站位后原有 3 个站位的位置不变",
+  "ok": true,
+  "detail": "[0.25, 0.5, 0.75] -> [0.25, 0.5, 0.75]"
+ },
+ {
+  "title": "2 站位 → 4 个截面",
+  "ok": true,
+  "detail": "n=4"
+ }
+]

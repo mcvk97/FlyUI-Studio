@@ -16,7 +16,8 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (QComboBox, QDialog, QHBoxLayout, QLabel,
                                QPushButton, QVBoxLayout, QWidget)
 
-from host.theme import ACCENT, Badge, BG1, LINE, OK, TEXT_DIM, WARN
+from host import theme
+from host.theme import Badge
 from host.viewport import MeshViewport, VIEW_PRESETS
 
 
@@ -46,12 +47,14 @@ class PartPreview(QDialog):
         head = QHBoxLayout()
         head.setSpacing(8)
         title = QLabel(comp_name)
-        title.setStyleSheet("font-size:15px;font-weight:600;")
+        title.setStyleSheet(
+            f"font-size:{theme.FONT_SIZES['TITLE']}px;font-weight:600;")
         head.addWidget(title)
-        head.addWidget(Badge(role_label, "accent"))
+        self.badge = Badge(role_label, "info")
+        head.addWidget(self.badge)
         head.addStretch(1)
         self.lbl_stats = QLabel(stats or "")
-        self.lbl_stats.setStyleSheet(f"color:{TEXT_DIM};font-size:12px;")
+        self.lbl_stats.setStyleSheet(f"color:{theme.TEXT_DIM};font-size:{theme.FONT_SIZES['DESC']}px;")
         head.addWidget(self.lbl_stats)
         lay.addLayout(head)
 
@@ -82,12 +85,14 @@ class PartPreview(QDialog):
 
         bar.addStretch(1)
         tip = QLabel("左键拖动旋转 · 滚轮缩放 · 中键平移")
-        tip.setStyleSheet(f"color:{TEXT_DIM};font-size:12px;")
+        self.lbl_tip = tip
+        tip.setStyleSheet(f"color:{theme.TEXT_DIM};font-size:{theme.FONT_SIZES['DESC']}px;")
         bar.addWidget(tip)
         lay.addLayout(bar)
 
         # ---- 视口
         self.viewport = MeshViewport(self, enable=True)
+        self.viewport._single_part = True
         lay.addWidget(self.viewport, 1)
 
         # ---- 接线
@@ -118,6 +123,12 @@ class PartPreview(QDialog):
         self.viewport.set_view(self._default_view())
 
     # ---------- 数据 ----------
+
+    def apply_theme(self):
+        self.lbl_stats.setStyleSheet(f"color:{theme.TEXT_DIM};font-size:{theme.FONT_SIZES['DESC']}px;")
+        self.lbl_tip.setStyleSheet(f"color:{theme.TEXT_DIM};font-size:{theme.FONT_SIZES['DESC']}px;")
+        self.badge.apply_theme()
+        self.viewport.set_theme(theme.current_name())
 
     def reload(self, obj_path, groups=None, group_name=None, stats=None):
         """重新加载几何（主窗口重建后调用）。

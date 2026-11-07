@@ -127,8 +127,17 @@ def check_fuselage(vsp, W, rep, tmp, p, tol):
     W.purge(vsp)
     b = stl_bounds(vsp, os.path.join(tmp, "fus.stl"))
     rep.add("机身", "机身长度", p["length"], b["x"][1] - b["x"][0], tol=tol)
-    rep.add("机身", "最大宽度", p["max_width"], b["y"][1] - b["y"][0], tol=tol)
-    rep.add("机身", "最大高度", p["max_height"], b["z"][1] - b["z"][0], tol=tol)
+    # 「最大宽度/最大高度」已删成内部常量（2026-11-07 实测空转），
+    # 改验逐截面宽高：机身最宽处应等于各截面宽度的最大值——
+    # 机身形面完全由截面决定，这条一旦不成立就说明有别的参数在偷改外形。
+    ws = [float(v) for k, v in p.items()
+          if k.endswith("_width") and isinstance(v, (int, float))]
+    hs = [float(v) for k, v in p.items()
+          if k.endswith("_height") and isinstance(v, (int, float))]
+    if ws:
+        rep.add("机身", "最宽截面宽度", max(ws), b["y"][1] - b["y"][0], tol=tol)
+    if hs:
+        rep.add("机身", "最高截面高度", max(hs), b["z"][1] - b["z"][0], tol=tol)
     return {"volume": vol, "bbox": b, "hits": hits}
 
 
@@ -192,6 +201,16 @@ def check_wing(vsp, W, rep, tmp, role, label, p, tol, ref):
     rep.add(label, "几何展长", span, got_span, tol=0.015,
             note="STL 实测，网格离散")
 
+    # 内核回读：WingGeom 的展长/面积/MAC 与界面设定值并列核对。
+    # 这一组是"界面读数 vs 内核解析量"，不经三角网格，所以容差按参数级给。
+    # （TotalSpan 是全展；XSec_n.Span 才是半展，曾把回读值算成 2 倍。）
+    for it in W.readback_geom(vsp, g, role, dict(p)):
+        if it.get("kernel") is None or it.get("user") is None:
+            continue
+        rep.add(label, "回读·" + str(it.get("label")), float(it["user"]),
+                float(it["kernel"]), unit=it.get("unit", ""), tol=tol,
+                note="内核回读（不经网格）")
+
     # 面积：TotalArea 是单面投影，直接与 (根+梢)/2×展 比
     rep.add(label, "投影面积", expect_area, ta, unit="m²", tol=tol)
 
@@ -209,10 +228,15 @@ def check_wing(vsp, W, rep, tmp, role, label, p, tol, ref):
     rep.add(label, "根弦", root, chord_span, tol=0.015, note="根截面附近实测")
 
     # 后掠：从翼根/翼尖前缘反算
+    #
+    # 判据要留**绝对误差**余量：小后掠角（主翼默认 3°）时，尖端网格离散
+    # 造成的 0.1~0.2° 误差就占了 5%，纯相对容差会把一个正常的 3° 判成超差。
+    # 所以取"5% 相对"与"0.6° 绝对"里的宽者。
     sweep_in = float(p.get("sweep", 0.0) or 0.0)
     sweep_got = leading_edge_sweep(b, vertical=vertical)
-    rep.add(label, "后掠角", sweep_in, sweep_got, unit="°", tol=0.05,
-            note="翼根-翼尖前缘反算")
+    sweep_tol = max(0.05, 0.6 / max(abs(sweep_in), 0.1))
+    rep.add(label, "后掠角", sweep_in, sweep_got, unit="°", tol=sweep_tol,
+            note="翼根-翼尖前缘反算（容差含 0.6° 绝对余量）")
     return {"area": area, "bbox": b, "hits": hits, "total_area": ta,
             "sweep": sweep_got}
 
@@ -229,6 +253,44 @@ def check_pod(vsp, W, rep, tmp, p, tol):
     dia = max(b["y"][1] - b["y"][0], b["z"][1] - b["z"][0])
     rep.add("短舱", "最大直径", p["max_diameter"], dia, tol=tol)
     return {"bbox": b, "hits": hits}
+
+
+def check_prop(vsp, W, rep, tmp, p, tol):
+    """螺旋桨：直径/叶片数必须真的改几何，不能只是读回一致。
+
+    内核口径很特殊（2026-11-07 实测）：PROP 只在**首次 Update** 时按参数生成几何，
+    之后改参数再 Update 不重建。所以这里每次都从零建模型。
+    """
+    vsp.ClearVSPModel()
+    hits = {}
+    g = W.build_prop(vsp, dict(p), hits)
+    vsp.Update()
+    rb = {it["label"]: it for it in W.readback_geom(vsp, g, "propeller", dict(p))}
+    W.purge(vsp)
+    b3 = stl_bounds(vsp, os.path.join(tmp, "prop3.stl"))
+    rep.add("螺旋桨", "回读·螺旋桨直径", p["max_diameter"],
+            rb["螺旋桨直径"]["kernel"], unit="m", tol=tol)
+    rep.add("螺旋桨", "回读·叶片数", p["num_blade"],
+            rb["叶片数"]["kernel"], unit="片", tol=tol)
+    # 桨盘直径是几何后果：周向分布下包围盒略小于直径，但必须随直径线性变化
+    dia_bbox = max(b3["y"][1] - b3["y"][0], b3["z"][1] - b3["z"][0])
+    rep.add("螺旋桨", "桨盘直径（包络）", float(p["max_diameter"]) * 0.9,
+            dia_bbox, unit="m", tol=0.15, note="周向分布使包络略小于直径")
+
+    # 叶片数：每片桨叶是一份独立曲面，面数必须按比例涨
+    q = dict(p)
+    q["num_blade"] = 5
+    vsp.ClearVSPModel()
+    W.build_prop(vsp, q, {})
+    vsp.Update()
+    W.purge(vsp)
+    b5 = stl_bounds(vsp, os.path.join(tmp, "prop5.stl"))
+    ratio = (b5["tris"] / b3["tris"]) if b3["tris"] else 0.0
+    rep.rows.append({"part": "螺旋桨", "param": "叶片数→面数比", "given": 5 / 3.0,
+                     "measured": round(ratio, 3), "unit": "", "deviation": None,
+                     "ok": abs(ratio - 5 / 3.0) < 0.05,
+                     "note": "3 叶 %d 面 / 5 叶 %d 面" % (b3["tris"], b5["tris"])})
+    return {"bbox": b3, "hits": hits}
 
 
 def main(argv=None):
@@ -257,13 +319,22 @@ def main(argv=None):
     htail = check_wing(vsp, W, rep, tmp, "htail", "平尾", dict(comps["htail"].params), tol, ref)
     vtail = check_wing(vsp, W, rep, tmp, "vtail", "垂尾", dict(comps["vtail"].params), tol, ref)
     pod = check_pod(vsp, W, rep, tmp, dict(comps["pod"].params), tol)
+    # 螺旋桨不在默认模板里，参数用声明里的默认值
+    from core.model.case import default_params
+    prop = check_prop(vsp, W, rep, tmp, default_params("propeller"), tol)
 
     # 截面形状对体积的影响（差异要显著，否则说明形状没切过去）
+    #
+    # 2026-11-07：原来写的是 `q["xsec_shape"]`——那是**整体截面形状**，
+    # 已经删掉了（形状改成逐截面属性 sec{n}_shape）。所以这段一直在验一个
+    # 不存在的参数，四个形状体积当然一样，白白报了"超差"。
+    # 现在按逐截面写入，并把「点」也纳入（它是本轮才真正接上 XS_POINT 的）。
     vols = {}
     base = dict(comps["fuselage"].params)
-    for shape in ("椭圆", "圆", "圆角矩形", "超椭圆"):
+    for shape in ("椭圆", "圆", "圆角矩形", "超椭圆", "点"):
         q = dict(base)
-        q["xsec_shape"] = shape
+        for i in (1, 2, 3):
+            q["sec%d_shape" % i] = shape
         vsp.ClearVSPModel()
         W.build_fuselage(vsp, q, {})
         vsp.Update()
@@ -272,11 +343,40 @@ def main(argv=None):
         rid = vsp.ExecAnalysis("CompGeom")
         vols[shape] = round(W._first_d(vsp, rid, "Total_Wet_Vol") or 0.0, 4)
         W.purge(vsp)
-    distinct = len({round(v, 2) for v in vols.values()}) >= 3
-    rep.rows.append({"part": "机身", "param": "截面形状", "given": None,
+    distinct = len({round(v, 2) for v in vols.values()}) >= 4
+    rep.rows.append({"part": "机身", "param": "逐截面形状", "given": None,
                      "measured": None, "unit": "", "deviation": None,
                      "ok": distinct, "note": "体积 " + " / ".join(
                          f"{k}{v:.2f}" for k, v in vols.items())})
+
+    # 安装角：必须让弦线抬头，而不是把左右翼尖一上一下地横滚。
+    # 判据看几何后果：绕 Y 轴抬头时展向范围（y）不变、z 范围随 sin(θ)×弦长 变大；
+    # 绕 X 轴横滚时 z 范围会变成 ±半展×sin(θ)，量级差一个数量级，一眼可分。
+    inc_rows = []
+    for inc in (0.0, 6.0):
+        q = dict(comps["main_wing"].params)
+        q["dihedral"] = 0.0
+        q["sec_count"] = 1
+        q["incidence"] = inc
+        vsp.ClearVSPModel()
+        W.build_wing(vsp, q, {})
+        vsp.Update()
+        W.purge(vsp)
+        vsp.Update()
+        b = stl_bounds(vsp, os.path.join(tmp, "inc%s.stl" % int(inc)))
+        inc_rows.append((b["y"][1] - b["y"][0], b["z"][1] - b["z"][0]))
+    dy = abs(inc_rows[1][0] - inc_rows[0][0])
+    dz = inc_rows[1][1] - inc_rows[0][1]
+    # 判据：抬头只能让 z 范围小幅增加（量级 ≤ 弦长），展向范围必须纹丝不动。
+    # 若误写成绕 X 轴横滚，z 增量会变成"半展×sin θ"（11 m 翼展、6° 时约 0.58 m），
+    # 与抬头差一个数量级，所以用上限 0.3×根弦 就能稳稳区分。
+    chord = float(comps["main_wing"].params["root_chord"])
+    ok_inc = dy < 0.02 and 0.02 < dz < 0.3 * chord
+    rep.rows.append({"part": "主翼", "param": "安装角", "given": 6.0,
+                     "measured": round(dz, 4), "unit": "m(z 增量)",
+                     "deviation": None, "ok": ok_inc,
+                     "note": "展向变化 %.4f m（应≈0，横滚则≈1.15）；"
+                             "z 增量应落在 0.02~%.2f（横滚则≈0.58）" % (dy, 0.3 * chord)})
 
     rep.print()
     out = {"tolerance": tol, "passed": rep.passed(), "total": rep.total(),

@@ -15,6 +15,20 @@ from infra.kernel.client import KernelError, KernelSupervisor
 from core.geometry.build import Mesh
 
 
+def _density_source(comp):
+    """部件密度的来源标记（manual / material / default）。
+
+    取不到部件对象时退回 "kernel"——那种情况下密度是内核直接给的，
+    界面不该冒充"基于默认密度"。
+    """
+    if comp is None:
+        return "kernel"
+    try:
+        return comp.effective_density()[1]
+    except Exception:                     # noqa: BLE001  展示字段不拖垮构建
+        return "component"
+
+
 class VspGeometryBackend:
     """name = 'openvsp'。可用性与连接状态都由 KernelSupervisor 兜住。"""
 
@@ -52,6 +66,12 @@ class VspGeometryBackend:
         stats = self._to_stats(case, payload, meshes)
         # 质量属性也由内核算：重建一次就有，不必再单独跑一趟
         stats["mass"] = self._to_mass(case, payload.get("mass"))
+        # 几何量回读：内核算出的展长/面积/MAC，与界面设定值并列给用户核对。
+        # 只读不写，解析后端没有这项，界面按"无数据"处理即可。
+        stats["readback"] = payload.get("readback") or {}
+        # 参数落地自检：哪些键写进去了但内核没认（False）。界面上如实展示，
+        # 这是"M3.5 映射对齐"之后唯一能持续暴露映射回归的入口。
+        stats["param_missed"] = payload.get("param_missed") or {}
 
         self.last_diagnostics = {
             "param_missed": payload.get("param_missed") or {},
@@ -102,10 +122,17 @@ class VspGeometryBackend:
                 "material_default": not bool(comp.material) if comp else True,
                 "density": d.get("density"),
                 "density_unit": "kg/m³",
-                "density_source": "component" if comp else "kernel",
+                # 来源要如实：manual / material / default 三态由领域层判定。
+                # 以前统一写 "component"，报告里就只能显示"部件设定"，
+                # 用户看不出这个密度是材料库给的还是模板默认的。
+                "density_source": _density_source(comp),
                 "mass_mode": comp.mass_mode if comp else "solid",
                 "volume_m3": round(item.get("volume_m3") or 0.0, 4),
-                "area_m2": None,
+                # 薄壁件的质量由"面质量 × 湿面积"直接给出，面积也要带上来，
+                # 否则界面只能显示体积、用户没法核这个数是怎么来的
+                "area_m2": (round(item["area_m2"], 4)
+                            if item.get("area_m2") else None),
+                "mass_from": item.get("mass_from"),
                 "mass_kg": round(mass, 3),
                 "cg": [round(v, 4) for v in cg] if cg else None,
                 "share": round(mass / total * 100.0, 1) if total > 0 else 0.0,
@@ -126,11 +153,13 @@ class VspGeometryBackend:
             "based_on_default_density": bool(default_density),
             "unreliable_volume": [],
             "components": rows,
-            "method": "openvsp-massprop",
+            "method": raw.get("method") or "openvsp-massprop",
             "assumptions": [
                 "质量、体积、惯量由 OpenVSP MassProp 计算（与几何同一模型）",
                 "均质假设：每件一个密度，不含内部结构、设备、燃油与载荷",
-                "薄壁件按面积×面质量折算等效密度，质量正确、惯量分布为近似",
+                "薄壁件（单位面积质量口径）的质量 = 面质量 × CompGeom 湿面积；"
+                "螺旋桨这类开放曲面 MassProp 只给单片体积，故一律走面积口径",
+                "薄壁件惯量仍来自 MassProp（等效密度），分布为近似值",
                 "OpenVSP 3.42.3 不输出全机重心与逐件重心，报告里该项留空",
             ],
         }

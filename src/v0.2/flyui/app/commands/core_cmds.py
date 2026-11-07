@@ -17,10 +17,10 @@ from app.registry import Param, command
 from core.errors import CommandError
 from core.geometry.interference import check_all as check_interference_all
 from core.geometry.massprop import mass_properties
-from core.model.case import (APP_VERSION, CAPACITY, MATERIALS, ROLE_LABELS, TEMPLATES,
-                             Case, param_table)
+from core.model.case import (APP_VERSION, MATERIALS, ROLE_LABELS, TEMPLATES,
+                             Case, param_table, user_params)
 
-GEOM_ROLES = ("fuselage", "main_wing", "htail", "vtail", "pod")
+GEOM_ROLES = ("fuselage", "main_wing", "htail", "vtail", "pod", "propeller")
 
 # 算例目录结构（FR-PRJ-02）：缺目录时自动补建，避免下游产物无处可放
 CASE_SUBDIRS = ("CAD", "Check", "Report", "log")
@@ -182,8 +182,10 @@ def cmd_model_modules(ctx):
         roles.append({
             "role": role,
             "label": label,
-            "capacity": CAPACITY.get(role, 99),
-            "params": param_table(role),
+            # capacity=None 表示不设上限（2026-11-07 取消数量限制）；
+            # 界面据此只显示"已用 N 个"，不再置灰、不再显示分母
+            "capacity": None,
+            "params": param_table(role, {"sec_count": 1}),
             "count": ctx.case.count_role(role),
         })
     return {"roles": roles}
@@ -194,12 +196,17 @@ def cmd_model_modules(ctx):
 def cmd_model_state(ctx):
     _ensure_ctx(ctx)
     comps = []
+    name_by_id = {c.id: c.name for c in ctx.case.components}
     for c in ctx.case.components:
         comps.append({
             "id": c.id, "role": c.role, "module": c.module, "name": c.name,
             "label": ROLE_LABELS.get(c.role, c.role),
             "parent": c.parent, "visible": c.visible,
-            "params": dict(c.params), "params_cn": param_table(c.role),
+            # 父子级：父件名 + 相对父件的偏移（无父件时为 None）
+            "parent_name": name_by_id.get(c.parent) if c.parent else None,
+            "rel_pos": ctx.case.rel_pos(c),
+            "params": user_params(c.params),
+            "params_cn": param_table(c.role, c.params),
             "mass": ctx.case.mass_view(c),
         })
     return {"components": comps, "revision": ctx.case.revision,
@@ -209,7 +216,8 @@ def cmd_model_state(ctx):
 @command("model.add", summary="添加部件",
          params={
              "role": Param(str, required=True,
-                           choices=["fuselage", "main_wing", "htail", "vtail", "pod"],
+                           choices=["fuselage", "main_wing", "htail", "vtail",
+                                    "pod", "propeller"],
                            desc="部件类型"),
              "parent": Param(str, required=False, default=None, desc="父部件 id"),
              "name": Param(str, required=False, default=None, desc="部件名称"),
@@ -244,6 +252,35 @@ def cmd_model_duplicate(ctx, id):
                                "component": comp.to_dict()})
     ctx.log("info", f"复制部件：{comp.name}")
     return {"id": comp.id, "revision": ctx.revision}
+
+
+@command("model.setParent", summary="设置或解除父部件",
+         params={"id": Param(str, required=True, desc="部件 id"),
+                 "parent": Param(str, required=False, default="",
+                                 desc="父部件 id；空串表示解除父级")},
+         returns={"id": str, "parent": str, "revision": int},
+         errors=["E_NOT_FOUND", "E_PARAM_RANGE", "E_STATE_CONFLICT"],
+         feature="model_edit", mutates=True)
+def cmd_model_set_parent(ctx, id, parent=""):
+    """只改层级，**不动几何位置**（要挪位置请改"相对位置"）。
+
+    同级部件之间不存在相对关系：主翼与平尾各自按绝对坐标摆放，
+    只有"父-子"之间才有相对位置，且父件移动时子件跟随。
+    """
+    _ensure_ctx(ctx)
+    case = ctx.case
+    info = case.set_parent(id, parent or None)
+    comp = case.get(id)
+    ctx.bump_revision()
+    ctx.emit("model.changed", {"reason": "parent", "revision": ctx.revision,
+                               "component": comp.to_dict()})
+    if comp.parent:
+        pname = case.get(comp.parent).name
+        ctx.log("info", f"{comp.name} 的父级设为 {pname}")
+    else:
+        ctx.log("info", f"{comp.name} 解除父级（顶层部件）")
+    return {"id": id, "parent": comp.parent or "", "revision": ctx.revision,
+            "old": info.get("old") or ""}
 
 
 @command("model.remove", summary="删除部件",
@@ -283,6 +320,81 @@ def cmd_model_set_param(ctx, id, key, value):
         ctx.log("info",
                 f"联动：{ch['name']} {ch['cn']} {ch['old']} → {ch['new']}"
                 + ("（已收进范围上限）" if ch.get("clamped") else ""))
+    return r
+
+
+@command("model.insertSection", summary="新增一个截面（站位/翼段）",
+         params={
+             "id": Param(str, required=True, desc="部件 id"),
+             "after": Param(int, required=False, default=None,
+                            desc="插在第几段之后（1 起）；留空表示插到最后"),
+         },
+         returns={"id": str, "count": int, "inserted": int, "revision": int},
+         errors=["E_PARAM_RANGE", "E_PARAM_UNKNOWN"],
+         feature="model_edit", mutates=True)
+def cmd_model_insert_section(ctx, id, after):
+    """在指定位置插入一个新截面。
+
+    插入后**后面所有段的参数整体后移**——否则"第 3 段"会突然变成
+    原来的第 2 段，用户会发现改了 A 段、B 段也跟着变了。
+    """
+    _ensure_ctx(ctx)
+    index, r = ctx.case.insert_section(id, after)
+    ctx.bump_revision()
+    r["revision"] = ctx.revision
+    ctx.emit("model.changed", {"reason": "insert_section", "revision": ctx.revision,
+                               "id": id, "index": index})
+    ctx.log("info", f"新增第 {index} 段")
+    return r
+
+
+@command("model.removeSection", summary="删除一个截面（站位/翼段）",
+         params={
+             "id": Param(str, required=True, desc="部件 id"),
+             "index": Param(int, required=True, desc="删除第几段（1 起）"),
+         },
+         returns={"id": str, "count": int, "removed": int, "revision": int},
+         errors=["E_PARAM_RANGE", "E_PARAM_UNKNOWN"],
+         feature="model_edit", mutates=True)
+def cmd_model_remove_section(ctx, id, index):
+    """删除指定截面，后面所有段的参数整体前移。"""
+    _ensure_ctx(ctx)
+    r = ctx.case.remove_section(id, index)
+    ctx.bump_revision()
+    r["revision"] = ctx.revision
+    ctx.emit("model.changed", {"reason": "remove_section", "revision": ctx.revision,
+                               "id": id, "index": index})
+    ctx.log("info", f"删除第 {index} 段")
+    return r
+
+
+@command("model.copySection", summary="把一个截面的设置复制到其它截面",
+         params={
+             "id": Param(str, required=True, desc="部件 id"),
+             "index": Param(int, required=True, desc="源截面序号（1 起）"),
+             "targets": Param(list, required=False, default=None,
+                              desc="目标截面序号列表；留空表示复制到其余全部"),
+         },
+         returns={"id": str, "from": int, "copied": list, "revision": int},
+         errors=["E_PARAM_RANGE", "E_PARAM_UNKNOWN"],
+         feature="model_edit", mutates=True)
+def cmd_model_copy_section(ctx, id, index, targets):
+    """把源截面的形状/翼型与尺寸复制到目标截面。
+
+    不复制"位置占比"——那是截面在空间中的位置，复制过去会让两截挤在一起。
+    """
+    _ensure_ctx(ctx)
+    comp = ctx.case.get(id)
+    n = ctx.case.section_count_of(comp)
+    if targets is None:
+        targets = [i for i in range(1, n + 1) if i != int(index)]
+    r = ctx.case.copy_section(id, index, targets)
+    ctx.bump_revision()
+    r["revision"] = ctx.revision
+    ctx.emit("model.changed", {"reason": "copy_section", "revision": ctx.revision,
+                               "id": id})
+    ctx.log("info", f"第 {index} 段的设置已复制到 "
+                    + ("、".join(str(i) for i in r["copied"]) or "（无目标）"))
     return r
 
 
@@ -428,6 +540,9 @@ def _build_worker(ctx, progress):
         "backend": backend_name,
         "stats": stats,
         "mass": mass,
+        # 几何量回读与参数落地自检（仅 OpenVSP 后端有；解析后端给空 dict）
+        "readback": stats.get("readback") or {},
+        "param_missed": stats.get("param_missed") or {},
         "interference": interference,
         "warnings": warnings,
         "elapsed_ms": round((time.time() - t0) * 1000, 2),

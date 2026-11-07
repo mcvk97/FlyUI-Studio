@@ -9,21 +9,28 @@ import os
 import time
 
 from PySide6.QtCore import Qt, QTimer, QSize
-from PySide6.QtGui import QAction, QColor, QKeySequence
-from PySide6.QtWidgets import (QComboBox, QFileDialog, QFrame, QHBoxLayout, QSizePolicy,
-                               QInputDialog, QLabel, QMainWindow, QMenu, QMessageBox,
-                               QProgressBar, QPushButton, QSplitter, QToolBar, QToolButton,
+from PySide6.QtGui import QAction, QActionGroup, QColor, QKeySequence, QShortcut
+from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QSizePolicy,
+                               QInputDialog, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
+                               QProgressBar, QPushButton, QPlainTextEdit, QSplitter, QStackedWidget,
+                               QTextEdit, QToolBar, QToolButton,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
+from host import icons
+from host import theme
 from host.bridge import Bridge
+from host.function_rail import FUNCTIONS, FunctionRail
 from host.panels.data_panel import DataPanel
 from host.panels.param_panel import ParamPanel
+from host.panels.placeholder_panel import PlaceholderPanel
 from host.part_preview import PartPreview
-from host.theme import (ACCENT, Badge, BG1, ERR, LINE, OK, SectionTitle,
-                        TEXT_DIM, WARN)
+from host.part_preview_band import PartPreviewBand
+from host.theme import Badge, SectionTitle
 from host.viewport import MeshViewport
+from host.widgets import NoWheelComboBox
 
-ROLE_ICON = {"fuselage": "◍", "main_wing": "⌒", "htail": "⌒", "vtail": "⌇", "pod": "◉"}
+ROLE_ICON = {"fuselage": "◍", "main_wing": "⌒", "htail": "⌒", "vtail": "⌇",
+             "pod": "◉", "propeller": "✳"}
 
 # 可添加的部件类型说明（业务文案，容量与数量由 model.modules 命令给出）
 ADD_HINTS = {
@@ -32,6 +39,27 @@ ADD_HINTS = {
     "htail": "纵向配平与俯仰稳定",
     "vtail": "航向稳定性",
     "pod": "动力装置整流罩，可多个",
+}
+
+# 问题码 → (树上状态列的短标签, 严重度)。
+# 短标签必须能独立读懂：树窄，用户不会为了看懂两个字去悬停。
+ISSUE_SHORT = {
+    "X_OVERLAP": ("穿模", "error"),
+    "X_SPACING": ("间距不足", "warn"),
+    "X_WING_BEYOND": ("后缘出机身", "error"),
+    "X_TAIL_BEYOND": ("力臂过长", "warn"),
+    "X_POD_OUTSIDE": ("超出翼尖", "warn"),
+}
+
+# 问题码 → 该由哪个部件、哪个参数负责。用于把提示落到参数行上。
+PARAM_MARKS = {
+    ("X_TAIL_BEYOND", "htail"): ("arm",),
+    ("X_TAIL_BEYOND", "vtail"): ("arm",),
+    ("X_TAIL_BEYOND", "fuselage"): ("length",),
+    ("X_POD_OUTSIDE", "pod"): ("y_pos",),
+    ("X_POD_OUTSIDE", "main_wing"): ("span",),
+    ("X_WING_BEYOND", "main_wing"): ("x_pos", "root_chord"),
+    ("X_WING_BEYOND", "fuselage"): ("length",),
 }
 
 
@@ -52,6 +80,8 @@ class MainWindow(QMainWindow):
         self._build_again = False    # 重建期间又改了参数：等这次跑完再补一次
         self._issues_by_cid = {}     # 部件 id -> [问题码]
         self._issues = []            # 最近一次粗判结果
+        # 部件剪贴板：只存 id，粘贴时走 model.duplicate（副本参数独立、同父级）
+        self._clip_id = None
 
         self._build_ui(enable_3d)
         self._wire()
@@ -74,9 +104,10 @@ class MainWindow(QMainWindow):
         avail = screen.availableGeometry()
         w = min(want_w, int(avail.width() * 0.92))
         h = min(want_h, int(avail.height() * 0.92))
-        # 三栏布局的最小宽度：左 220 + 中 320 + 右 340 + 边距，低于此值会挤压
-        w = max(w, 1080)
-        h = max(h, 640)
+        # 四栏布局的最小宽度：功能栏 66 + 部件树 200 + 中间视口 400 + 功能区 340
+        # + 分栏把手与边距，低于此值中间视口会被挤到没有可用画面。
+        w = max(w, 1140)
+        h = max(h, 660)
         self.resize(w, h)
         self.move(avail.x() + (avail.width() - w) // 2,
                   avail.y() + (avail.height() - h) // 2)
@@ -85,18 +116,25 @@ class MainWindow(QMainWindow):
         self._build_menu()
         self._build_toolbar()
 
+        # 四栏：功能栏｜部件树｜整机 + 部件预览｜功能区
+        # 功能栏与树同属"左"，但功能栏常驻且固定宽，所以放进同一个容器里，
+        # 拖动分栏把手时只伸缩树，不会把功能栏挤没。
         split = QSplitter(Qt.Horizontal)
         split.addWidget(self._build_left())
         split.addWidget(self._build_center(enable_3d))
         split.addWidget(self._build_right())
-        split.setSizes([260, 760, 380])
+        split.setSizes([300, 780, 360])
+        split.setStretchFactor(0, 0)
         split.setStretchFactor(1, 1)
+        split.setStretchFactor(2, 0)
+        split.setCollapsible(0, False)
+        split.setCollapsible(2, False)
         self.setCentralWidget(split)
 
         self.status = self.statusBar()
         self.lbl_status = QLabel("就绪")
         self.lbl_rev = QLabel("revision —")
-        self.lbl_rev.setStyleSheet(f"color:{TEXT_DIM}")
+        self.lbl_rev.setStyleSheet(f"color:{theme.TEXT_DIM}")
         self.status.addWidget(self.lbl_status, 1)
         self.status.addPermanentWidget(self.lbl_rev)
 
@@ -143,11 +181,44 @@ class MainWindow(QMainWindow):
         self.act_shot = QAction("截图保存…", self)
         self.act_grid = QAction("显示地面网格", self, checkable=True)
         self.act_axes = QAction("显示坐标轴", self, checkable=True, checked=True)
+        # 预览显示（2026-11-07）：显示模式 / 部件边界线 / 部件名称标注
+        self.act_edges = QAction("显示部件边界线", self, checkable=True)
+        self.act_labels = QAction("显示部件名称", self, checkable=True)
+        self.act_surface = QAction("实体曲面", self, checkable=True, checked=True)
+        self.act_wire = QAction("线框", self, checkable=True)
+        self._disp_group = QActionGroup(self)
+        self._disp_group.setExclusive(True)
+        for a in (self.act_surface, self.act_wire):
+            a.setCheckable(True)
+            self._disp_group.addAction(a)
         for a in (self.act_fit, self.act_shot):
             m3.addAction(a)
         m3.addSeparator()
+        m_disp = m3.addMenu("显示模式")
+        m_disp.addAction(self.act_surface)
+        m_disp.addAction(self.act_wire)
+        m3.addAction(self.act_edges)
+        m3.addAction(self.act_labels)
+        m3.addSeparator()
         m3.addAction(self.act_grid)
         m3.addAction(self.act_axes)
+        m3.addSeparator()
+        m_theme = m3.addMenu("界面主题")
+        self.act_theme_dark = QAction("深色", self, checkable=True)
+        self.act_theme_light = QAction("浅色", self, checkable=True)
+        self._theme_group = QActionGroup(self)
+        self._theme_group.setExclusive(True)
+        for a in (self.act_theme_dark, self.act_theme_light):
+            a.setCheckable(True)
+            self._theme_group.addAction(a)
+            m_theme.addAction(a)
+        self.act_theme_dark.setChecked(theme.is_dark())
+        self.act_theme_light.setChecked(not theme.is_dark())
+        self.act_theme_dark.triggered.connect(lambda: self._switch_theme("dark"))
+        self.act_theme_light.triggered.connect(lambda: self._switch_theme("light"))
+        self.act_band = QAction("显示部件预览带", self, checkable=True, checked=True)
+        self.act_band.toggled.connect(self._toggle_band)
+        m3.addAction(self.act_band)
 
         m4 = mb.addMenu("帮助(&H)")
         self.act_about = QAction("关于 FlyUI Studio", self)
@@ -158,8 +229,9 @@ class MainWindow(QMainWindow):
     def _populate_add_menu(self, menu):
         """往菜单里填「添加某类部件」。
 
-        数据全部来自 model.modules 命令（含容量与当前数量），界面不自带业务规则；
-        已达上限的项直接置灰并写明原因，比"点了再报错"友好。
+        数据全部来自 model.modules 命令（含当前数量），界面不自带业务规则。
+        **数量不设上限**（2026-11-07 取消构型边界）：菜单里只提示"已用 N 个"，
+        永远可点——置灰与"N/上限"分母都去掉了。
         """
         menu.clear()
         res = self.engine.call("model.modules")
@@ -167,23 +239,20 @@ class MainWindow(QMainWindow):
             return
         for r in res["result"]["roles"]:
             role, label = r["role"], r["label"]
-            cap, used = r["capacity"], r["count"]
+            used = r["count"]
             hint = ADD_HINTS.get(role, "")
             act = QAction(label, menu)
             act.setToolTip(hint)
             act.setStatusTip(hint)
             # 用 \t 分两列：左边名称，右边说明右对齐。比空格凑对齐可靠。
-            if used >= cap:
-                act.setEnabled(False)
-                act.setText(f"{label}\t已达上限 {cap} 个")
-            elif cap > 1:
-                act.setText(f"{label}  {used}/{cap}\t{hint}")
+            if used:
+                act.setText(f"{label}  ·  已用 {used} 个\t{hint}")
             else:
                 act.setText(f"{label}\t{hint}")
             act.triggered.connect(lambda _=False, rl=role: self._add_component(rl))
             menu.addAction(act)
         menu.addSeparator()
-        note = menu.addAction("每算例：机身 1 · 主翼 1 · 平尾 1 · 垂尾 1 · 短舱 4")
+        note = menu.addAction("数量不限：同类部件可添加、复制任意多个")
         note.setEnabled(False)
 
     def _build_toolbar(self):
@@ -198,8 +267,29 @@ class MainWindow(QMainWindow):
         tb.addAction(self.act_build)
         tb.addSeparator()
 
+        # 撤销/重做：原来在左侧图标轨上。功能栏改成"功能切换"后这里补两个
+        # 纯图标按钮——菜单里的 QAction 文字会变成"撤销：改翼展"，
+        # 挂到工具栏上会随操作忽宽忽窄，把后面所有东西推来推去。
+        self.btn_undo = QToolButton()
+        self.btn_undo.setToolTip("撤销（Ctrl+Z）")
+        self.btn_undo.setFixedSize(26, 22)
+        self.btn_undo.clicked.connect(self._undo)
+        self.btn_redo = QToolButton()
+        self.btn_redo.setToolTip("重做（Ctrl+Y）")
+        self.btn_redo.setFixedSize(26, 22)
+        self.btn_redo.clicked.connect(self._redo)
+        for b, name in ((self.btn_undo, "undo"), (self.btn_redo, "redo")):
+            # 全局 QToolButton 带 padding: 5px 9px，26 px 宽的按钮扣掉边距
+            # 只剩 8 px 画 18 px 的图标，结果是两个"空方块"。
+            # 这里显式清掉内边距（内联样式，切主题不受影响）。
+            b.setStyleSheet("QToolButton{border:none;padding:0;background:transparent;}")
+            b.setIcon(icons.icon(name, theme.TEXT_DIM, 18))
+            b.setIconSize(QSize(18, 18))
+            tb.addWidget(b)
+        tb.addSeparator()
+
         tb.addWidget(QLabel(" 视图 "))
-        self.cmb_view = QComboBox()
+        self.cmb_view = NoWheelComboBox()
         for k, label in (("iso", "等轴测"), ("front", "前视"), ("top", "俯视"), ("side", "侧视")):
             self.cmb_view.addItem(label, k)
         self.cmb_view.setFixedWidth(96)
@@ -220,6 +310,20 @@ class MainWindow(QMainWindow):
         spacer = QWidget()
         spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         tb.addWidget(spacer)
+
+        # 主题切换：两个互斥分段按钮，放工具栏最右侧——它是全局外观，
+        # 不参与建模操作，不该占据中间位置。
+        self.btn_dark = QPushButton("深色")
+        self.btn_light = QPushButton("浅色")
+        for b, name in ((self.btn_dark, "dark"), (self.btn_light, "light")):
+            b.setObjectName("themeSeg")
+            b.setCheckable(True)
+            b.setFixedWidth(48)
+            b.setToolTip("切换深色 / 浅色主题（立即生效，不影响模型与视角）")
+            b.clicked.connect(lambda _=False, n=name: self._switch_theme(n))
+            tb.addWidget(b)
+        self._sync_theme_buttons()
+
         self.progress = QProgressBar()
         self.progress.setFixedWidth(180)
         self.progress.setFixedHeight(6)
@@ -230,8 +334,22 @@ class MainWindow(QMainWindow):
         tb.addWidget(self.progress)
 
     def _build_left(self):
+        """左侧 = 功能栏 + 部件树。
+
+        功能栏在最左（66 px，六项互斥），部件树紧挨着它。
+        部件树是常驻的——它是选中部件的唯一入口，不该折叠进某个功能后面；
+        功能栏切换的只是**最右侧**功能区显示哪一页，与树无关。
+        """
+        holder = QWidget()
+        row = QHBoxLayout(holder)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(0)
+
+        self.rail = FunctionRail(current="params")
+        row.addWidget(self.rail)
+
         w = QWidget(objectName="Sidebar")
-        w.setMinimumWidth(220)
+        w.setMinimumWidth(200)
         lay = QVBoxLayout(w)
         lay.setContentsMargins(10, 8, 6, 8)
         lay.setSpacing(6)
@@ -245,7 +363,7 @@ class MainWindow(QMainWindow):
         self.btn_add.setToolButtonStyle(Qt.ToolButtonTextOnly)
         self.btn_add.setPopupMode(QToolButton.InstantPopup)
         self.btn_add.setObjectName("addPart")
-        self.btn_add.setMinimumHeight(28)
+        self.btn_add.setMinimumHeight(30)
         self.btn_add.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.menu_add = QMenu(self.btn_add)
         self.btn_add.setMenu(self.menu_add)
@@ -254,49 +372,104 @@ class MainWindow(QMainWindow):
 
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels(["部件", "状态"])
-        self.tree.setColumnWidth(0, 150)
+        self.tree.setColumnWidth(0, 130)
+        # 状态列吃掉剩余宽度：侧栏拖窄时先压缩"机身/平尾"这类角色名，
+        # 而不是把"⚠ 力臂过长"截成半句——那才是真正要读的信息。
+        self.tree.header().setSectionResizeMode(1, QHeaderView.Stretch)
         self.tree.setAlternatingRowColors(True)
         self.tree.setRootIsDecorated(True)
-        self.tree.setToolTip("双击部件可单独预览")
+        self.tree.setToolTip("双击把部件钉到下方预览带；右键可放大到独立窗口")
         lay.addWidget(self.tree, 1)
 
         lay.addWidget(SectionTitle("显示"))
         self.lst_visible = QTreeWidget()
         self.lst_visible.setHeaderLabels(["部件", "可见"])
-        self.lst_visible.setColumnWidth(0, 150)
+        # 列 0 吃掉剩余宽度，列 1 固定：勾选框正好落在「可见」列头下面。
+        # 勾选框放在第 0 列会出现"部件"列头下挂复选框、名字挤到第二列的错位。
+        self.lst_visible.header().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.lst_visible.header().setSectionResizeMode(1, QHeaderView.Fixed)
+        self.lst_visible.setColumnWidth(1, 56)
         self.lst_visible.setMaximumHeight(160)
         lay.addWidget(self.lst_visible)
-        return w
+
+        row.addWidget(w, 1)
+        return holder
 
     def _build_center(self, enable_3d):
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setContentsMargins(6, 6, 6, 6)
         lay.setSpacing(0)
+
+        # 上下分栏：上面整机、下面部件。原来部件预览是独立弹窗，
+        # 开两个以上就把桌面铺满了，而且改参数要在两个窗口之间来回看。
+        self.center_split = QSplitter(Qt.Vertical)
         self.viewport = MeshViewport(enable=enable_3d)
-        lay.addWidget(self.viewport)
+        self.preview_band = PartPreviewBand(enable_3d=enable_3d)
+        self.preview_band.btn_float.clicked.connect(
+            lambda: self._open_preview(self.preview_band.current_id()))
+        self.center_split.addWidget(self.viewport)
+        self.center_split.addWidget(self.preview_band)
+        self.center_split.setChildrenCollapsible(False)
+        self.center_split.setStretchFactor(0, 3)
+        self.center_split.setStretchFactor(1, 1)
+        self.center_split.setSizes([520, 260])
+        lay.addWidget(self.center_split)
         return w
 
     def _build_right(self):
+        """右侧 = 功能区。**同一时刻只显示一个功能**。
+
+        原来是"参数面板 + 数据面板"上下叠在一个分栏里，两个功能同时在抢
+        垂直空间（250 + 300 的最小高度），1366×768 的笔记本上必然互相挤压。
+        现在改成 QStackedWidget：一页一个功能，标题与左侧功能栏一一对应。
+
+        页面对象名都叫 FuncPage，底色跟着 RightBar 走（BG1），
+        否则 `* { background: BG0 }` 会让每页比侧栏深一档，切换时整栏忽明忽暗。
+        """
         w = QWidget(objectName="RightBar")
         w.setMinimumWidth(340)
-        split = QSplitter(Qt.Vertical)
 
         self.params = ParamPanel()
+        self.params.setObjectName("FuncPage")
         self.data = DataPanel()
-        # 右栏高度有限：参数表单与数据表都要能滚动，谁也别把谁挤没
-        self.params.setMinimumHeight(250)
-        self.data.setMinimumHeight(300)
-        split.addWidget(self.params)
-        split.addWidget(self.data)
-        split.setChildrenCollapsible(False)
-        split.setStretchFactor(0, 0)
-        split.setStretchFactor(1, 1)
-        split.setSizes([390, 380])
+        self.data.setObjectName("FuncPage")
+
+        self.stack = QStackedWidget()
+        self.stack.setObjectName("FuncStack")
+        self.pages = {}
+        for key, page in (
+            ("model", PlaceholderPanel(
+                "模型",
+                "部件的增加、删除、复制与可见性。当前先用部件树上方的"
+                "「＋ 添加部件」和右键菜单操作。",
+                ("部件清单与容量", "批量改名与排序", "隔离显示 / 只显示所选",
+                 "部件模板库"))),
+            ("params", self.params),
+            ("render", PlaceholderPanel(
+                "渲染",
+                "视图预设、配色、网格与出图。当前通过「视图」菜单和顶部工具栏操作。",
+                ("视图预设与相机书签", "配色与材质预览",
+                 "网格 / 坐标轴 / 剖切开关", "截图与批量出图"))),
+            ("export", PlaceholderPanel(
+                "导出",
+                "把几何与数据导出给下游工具。",
+                ("分件 STL / OBJ / STEP", "整机 .vsp3",
+                 "参数表 CSV", "导出预设与批量导出"))),
+            ("report", self.data),
+            ("ai", PlaceholderPanel(
+                "AI",
+                "用自然语言下达建模指令。本轮只留接口（NlPort），不做实现。",
+                ("指令解析与消歧", "指令 → 命令映射",
+                 "多轮修改与撤销", "结果复核与差异说明"))),
+        ):
+            self.stack.addWidget(page)
+            self.pages[key] = page
 
         lay = QVBoxLayout(w)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.addWidget(split)
+        lay.setSpacing(0)
+        lay.addWidget(self.stack)
         return w
 
     # ---------------------------------------------------------------- 接线
@@ -313,6 +486,14 @@ class MainWindow(QMainWindow):
         self.act_shot.triggered.connect(self._screenshot)
         self.act_grid.toggled.connect(lambda v: self.viewport.set_grid(v))
         self.act_axes.toggled.connect(lambda v: self.viewport.set_axes(v))
+        self.act_edges.toggled.connect(lambda v: self.viewport.set_edges_visible(v))
+        self.act_labels.toggled.connect(lambda v: self.viewport.set_labels_visible(v))
+        self.act_surface.triggered.connect(
+            lambda: self.viewport.set_display_mode("surface"))
+        self.act_wire.triggered.connect(
+            lambda: self.viewport.set_display_mode("wireframe"))
+        # 视口里点选部件 → 树上跟着选中（双向联动：树→视口是底色高亮）
+        self.viewport.partPicked.connect(self._on_part_picked)
         self.act_about.triggered.connect(self._about)
         self.act_cmds.triggered.connect(self._show_commands)
         self.act_undo.triggered.connect(self._undo)
@@ -324,15 +505,103 @@ class MainWindow(QMainWindow):
         self.btn_clip.toggled.connect(self._toggle_clip)
 
         self.tree.currentItemChanged.connect(self._on_tree_select)
-        self.tree.itemDoubleClicked.connect(lambda it, _c: self._open_preview(self._cid_of(it)))
+        self.tree.itemDoubleClicked.connect(lambda it, _c: self._pin_preview(self._cid_of(it)))
         self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._tree_menu)
+        # Ctrl+C / Ctrl+V 复制粘贴部件。焦点在输入框里时让输入框自己处理文本复制，
+        # 否则在参数框里按 Ctrl+C 会把整个部件复制走，用户会以为复制失效。
+        for seq, slot in ((QKeySequence.Copy, self._copy_shortcut),
+                          (QKeySequence.Paste, self._paste_shortcut)):
+            sc = QShortcut(seq, self)
+            sc.activated.connect(slot)
         self.lst_visible.itemChanged.connect(self._on_visible_toggle)
         self.params.paramChanged.connect(self._on_param_changed)
-        self.params.massChanged.connect(self._on_mass_changed)
+        # 质量属性录入在「报告」页里（2026-11-07 从参数面板搬过去）
+        self.data.mass_panel.massChanged.connect(self._on_mass_changed)
+        self.params.sectionCommand.connect(self._on_section_command)
+        # 截面编辑区切了截面 → 3D 里高亮它；拖动高亮环 → 改位置占比
+        self.params.sectionFocus.connect(self._on_section_focus)
+        self.viewport.sectionDragged.connect(self._on_section_dragged)
         self.data.issueActivated.connect(self._goto_component)
         self.bridge.event.connect(self._on_event)
-        self.viewport.failed.connect(lambda m: self._status(m, ERR))
+        self.viewport.failed.connect(lambda m: self._status(m, theme.ERR))
+        self.rail.changed.connect(self._on_function)
+        self._set_function(self.rail.current())
+
+    # ---------------------------------------------------------------- 截面高亮
+
+    def _sync_section_highlight(self, comp=None):
+        """按当前部件/当前截面刷新 3D 高亮环。
+
+        只有机身有"截面环"这个概念（翼面的截面是沿展向切），
+        且只在参数功能区可见时显示——切到报告页还挂着一圈线会莫名其妙。
+        """
+        ed = getattr(self.params, "_sec_editor", None)
+        if (comp is None or comp.get("role") != "fuselage"
+                or ed is None or not ed.isVisible()
+                or self.current_function() != "params"):
+            self.viewport.clear_section()
+            return
+        index = max(0, ed._index - 1)
+        params = comp.get("params") or {}
+        length = float(params.get("length", 8.5) or 8.5)
+        n = max(1, int(params.get("sec_count", 1) or 1))
+        prev = float(params.get("sec%d_xloc" % index, 0.0) or 0.0) if index >= 1 else 0.0
+        nxt = float(params.get("sec%d_xloc" % (index + 2), 1.0) or 1.0) \
+            if index + 1 < n else 1.0
+        # 留 2% 的间距，避免拖到与相邻截面重合（机身会自交）
+        lo, hi = min(prev + 0.02, nxt - 0.02), max(prev + 0.02, nxt - 0.02)
+        self.viewport.show_section(comp["name"], index, length, params,
+                                   limits=(lo * length, hi * length))
+        # 轮廓来源要如实说明：拿不到该部件网格时只能按参数画示意，
+        # 用户不该以为那圈线和真实截面一样准
+        if not getattr(self.viewport, "_section_from_mesh", False):
+            self._status("该部件网格未加载，截面轮廓为参数示意（非真实切片）",
+                         theme.WARN)
+
+    def _on_section_focus(self, cid, index):
+        state = self.call_state() or {"components": []}
+        comp = next((c for c in state["components"] if c["id"] == cid), None)
+        self._sync_section_highlight(comp)
+
+    def _on_section_dragged(self, name, index, xloc):
+        """拖动截面环松手 → 改位置占比并重建。"""
+        cid = self._current_cid()
+        if not cid:
+            return
+        key = "sec%d_xloc" % (index + 1)
+        self._on_param_changed(cid, key, round(float(xloc), 4))
+
+    # ---------------------------------------------------------------- 功能区
+
+    def _on_function(self, key):
+        """功能栏点击 → 右栏整页替换。
+
+        只有一页是可见的：`QStackedWidget` 天然保证这点，
+        不需要手动 hide/show（手动做的话切回来时尺寸会算错一次）。
+        """
+        self._set_function(key)
+        label = next((f[2] for f in FUNCTIONS if f[0] == key), key)
+        self._status(f"功能区：{label}", theme.ACCENT)
+
+    def _set_function(self, key):
+        page = self.pages.get(key)
+        if page is None:
+            return
+        self.stack.setCurrentWidget(page)
+        self._function = key
+        # 按钮状态始终跟页面走（emit=False 防回环）：这样从代码里切页
+        # （快捷键、未来从 AI 区跳转）也不会出现"页面换了、左边还亮着上一项"。
+        self.rail.set_current(key, emit=False)
+        # 参数页是"读当前选中部件"的，切回来时算例可能已经变了，补一次刷新
+        if key == "params":
+            self._refresh_params()
+        else:
+            # 截面高亮只在参数页有意义
+            self.viewport.clear_section()
+
+    def current_function(self):
+        return getattr(self, "_function", None)
 
     def _bootstrap(self):
         r = self.engine.call("app.env")
@@ -380,6 +649,9 @@ class MainWindow(QMainWindow):
             self.act_redo.setText(f"重做：{st['redo']}")
         else:
             self.act_redo.setText("重做")
+        if hasattr(self, "btn_undo"):
+            self.btn_undo.setEnabled(self.act_undo.isEnabled())
+            self.btn_redo.setEnabled(self.act_redo.isEnabled())
 
     # ---------------------------------------------------------------- 命令封装
 
@@ -392,17 +664,26 @@ class MainWindow(QMainWindow):
             else:
                 self.data.append_log("error", f"{e['code']} {e['message']}")
             return None
+        # 成功一次就把连击计数清零：以前这个计数只加不减，
+        # 累计 3 次错误之后本次运行再也不弹窗，用户看到的只是状态栏一行字
+        # （表现为"点了没反应"）。
+        self._errors_in_row = 0
         return res["result"]
 
     def _show_error(self, e):
         """错误提示：先落日志与状态栏，再弹窗。
 
-        连续同类错误不叠加弹窗（避免批量操作刷屏），
-        并且弹窗不阻塞事件循环之外的事情（exec 之外不做任何 IO）。
+        连续同类错误不叠加弹窗（避免批量操作刷屏）。判"连续"用时间窗：
+        距上次错误超过 5 秒就重新计数——只按次数累加的话，
+        累计 3 次之后本次运行再也不弹窗，用户只能从状态栏猜发生了什么。
         """
+        now = time.time()
+        if now - getattr(self, "_last_error_at", 0.0) > 5.0:
+            self._errors_in_row = 0
+        self._last_error_at = now
         self._errors_in_row += 1
         self.data.append_log("error", f"{e['code']} {e['message']}")
-        self._status(f"{e['message']}", ERR)
+        self._status(f"{e['message']}", theme.ERR)
         if os.environ.get("FLYUI_NO_MODAL") == "1":
             return
         if self._errors_in_row > 3:
@@ -446,7 +727,7 @@ class MainWindow(QMainWindow):
             self._view_primed = False
             self._refresh_all()
             self._build()
-            self._status("已新建算例", OK)
+            self._status("已新建算例", theme.OK)
 
     def _open_case(self):
         path = QFileDialog.getExistingDirectory(self, "选择算例目录")
@@ -455,7 +736,7 @@ class MainWindow(QMainWindow):
         r = self._call("case.open", {"path": path})
         if r:
             if r.get("recovered"):
-                self._status("算例已从备份恢复", WARN)
+                self._status("算例已从备份恢复", theme.WARN)
             self._view_primed = False
             self._refresh_all()
             self._build()
@@ -468,7 +749,7 @@ class MainWindow(QMainWindow):
                 return
             r = self._call("case.saveAs", {"path": path})
             if r:
-                self._status(f"已另存为 {r['path']}（复制 {r.get('copied', 0)} 个产物）", OK)
+                self._status(f"已另存为 {r['path']}（复制 {r.get('copied', 0)} 个产物）", theme.OK)
             return
         case = self.engine.case
         if case is None or not case.source_path:
@@ -477,7 +758,7 @@ class MainWindow(QMainWindow):
                 return
         r = self._call("case.save", {"path": path} if path else {})
         if r:
-            self._status(f"已保存到 {r['path']}", OK)
+            self._status(f"已保存到 {r['path']}", theme.OK)
 
     # ---------------------------------------------------------------- 建模
 
@@ -491,7 +772,7 @@ class MainWindow(QMainWindow):
     def _delete_selected(self):
         cid = self._current_cid()
         if not cid:
-            self._status("先在左侧选择一个部件", WARN)
+            self._status("先在左侧选择一个部件", theme.WARN)
             return
         r = self._call("model.remove", {"id": cid})
         if r:
@@ -506,15 +787,46 @@ class MainWindow(QMainWindow):
             self._refresh_params()          # 回滚界面到权威值
             return
         linked = res["result"].get("linked") or []
+        # 换截面形状 / 改截面数会改变"参数集本身"（圆只有直径、超椭圆多 M/N），
+        # 必须重读算例再重画面板，否则界面还停在旧形状的字段上。
+        # 普通数值参数不走这里——每次键入都重读会把用户正在输入的内容顶掉。
+        if not linked and (key == "sec_count" or key.endswith("_shape")):
+            self._refresh_all()
         if linked:
             # 联动改的是"别的部件"，参数面板当前显示的可能已经不是最新值，
             # 必须整树刷新，否则用户会看到机翼位置没动（其实已经动了）
             self._refresh_all()
             names = "、".join(f"{c['name']}{c['cn']}" for c in linked[:3])
             self._status(f"已联动调整：{names}"
-                         + ("…" if len(linked) > 3 else ""), ACCENT)
+                         + ("…" if len(linked) > 3 else ""), theme.ACCENT)
         self._refresh_edit_actions()
         self._schedule_build()
+
+    def _on_section_command(self, action, cid, payload):
+        """截面编辑区的增删复制。
+
+        这三个动作会改变段数或整段参数，**必须走命令**——
+        直接改界面上的控件不会进 Case，下次重建就没了。
+        """
+        if action == "insert":
+            args = {"id": cid}
+            if payload.get("after") is not None:
+                args["after"] = int(payload["after"])
+            r = self._call("model.insertSection", args)
+        elif action == "remove":
+            r = self._call("model.removeSection",
+                           {"id": cid, "index": int(payload["index"])})
+        elif action == "copy":
+            r = self._call("model.copySection",
+                           {"id": cid, "index": int(payload["index"])})
+        else:
+            return
+        if not r:
+            self._refresh_params()
+            return
+        self._refresh_all()
+        self._refresh_edit_actions()
+        self._build()
 
     def _on_mass_changed(self, cid, payload):
         res = self.bridge.call("model.setMass", dict(payload, id=cid))
@@ -527,7 +839,7 @@ class MainWindow(QMainWindow):
         m = res["result"].get("mass") or {}
         self._status(f"质量属性：{m.get('material_label', '')} · "
                      f"{m.get('density_effective', 0):.0f} kg/m³"
-                     + ("（基于默认密度）" if m.get("defaulted") else ""), ACCENT)
+                     + ("（基于默认密度）" if m.get("defaulted") else ""), theme.ACCENT)
         self._schedule_build()
 
     def _schedule_build(self):
@@ -559,12 +871,12 @@ class MainWindow(QMainWindow):
         self._refresh_all()
         self._refresh_edit_actions()
         self._build()
-        self._status(f"已{text}", OK)
+        self._status(f"已{text}", theme.OK)
 
     def _duplicate_selected(self):
         cid = self._current_cid()
         if not cid:
-            self._status("先在左侧选择一个部件", WARN)
+            self._status("先在左侧选择一个部件", theme.WARN)
             return
         r = self._call("model.duplicate", {"id": cid})
         if r:
@@ -572,7 +884,7 @@ class MainWindow(QMainWindow):
             self._select_id(r["id"])
             self._refresh_edit_actions()
             self._build()
-            self._status("已复制部件（参数独立）", OK)
+            self._status("已复制部件（参数独立）", theme.OK)
 
     def _goto_component(self, cid):
         """提示列表点一行 → 选中该部件并高亮（FR-CHK-C4 的入口）。"""
@@ -583,7 +895,7 @@ class MainWindow(QMainWindow):
                      if c["id"] == cid), None)
         if comp:
             self.viewport.set_part_highlight(comp["name"])
-            self._status(f"定位到：{comp['name']}", ACCENT)
+            self._status(f"定位到：{comp['name']}", theme.ACCENT)
 
     def _build(self):
         self.params.clear_invalid()
@@ -593,7 +905,57 @@ class MainWindow(QMainWindow):
         self._pending_task = r["task_id"]
         self.progress.setVisible(True)
         self.progress.setValue(2)
-        self._status("正在重建几何…", ACCENT)
+        self._status("正在重建几何…", theme.ACCENT)
+
+    # ---------------------------------------------------------------- 主题
+
+    def _switch_theme(self, name):
+        """即时切换：不动模型、不动相机、不重建窗口。
+
+        QSS 覆盖不到的（内联 styleSheet、VTK 背景、树的 QColor）由
+        `_apply_theme` 逐个补，所以切完看到的就是最终形态。
+        """
+        if name == theme.current_name():
+            self._sync_theme_buttons()
+            return
+        theme.apply_theme(QApplication.instance(), name)
+        theme.save_theme_choice(name)
+        self._apply_theme()
+        self._status(f"已切换到{theme.tokens()['label']}主题", theme.OK)
+
+    def _sync_theme_buttons(self):
+        dark = theme.is_dark()
+        for b, on in ((getattr(self, "btn_dark", None), dark),
+                      (getattr(self, "btn_light", None), not dark)):
+            if b is not None:
+                b.setChecked(on)
+        if hasattr(self, "act_theme_dark"):
+            self.act_theme_dark.setChecked(dark)
+            self.act_theme_light.setChecked(not dark)
+
+    def _apply_theme(self):
+        self._sync_theme_buttons()
+        self.lbl_rev.setStyleSheet(f"color:{theme.TEXT_DIM}")
+        for b in (self.badge_backend, self.badge_license):
+            b.apply_theme()
+        self.viewport.set_theme(theme.current_name())
+        self.preview_band.apply_theme()
+        self.params.apply_theme()
+        self.data.apply_theme()
+        self.rail.apply_theme()
+        for b, name in ((self.btn_undo, "undo"), (self.btn_redo, "redo")):
+            b.setIcon(icons.icon(name, theme.TEXT_DIM, 18))
+        # 占位页的内联样式（虚线卡片、说明文字）QSS 管不到，逐页补一次
+        for page in self.pages.values():
+            if isinstance(page, PlaceholderPanel):
+                page.apply_theme()
+        for w in list(self._previews.values()):
+            if hasattr(w, "apply_theme"):
+                w.apply_theme()
+        # 树上的 QColor 是算好烤进 item 的，必须重刷
+        self._refresh_tree()
+        self._refresh_visible()
+        self._refresh_edit_actions()
 
     # ---------------------------------------------------------------- 刷新
 
@@ -611,6 +973,12 @@ class MainWindow(QMainWindow):
         if state is None:
             return
         prev = self._current_cid()
+        # 重建前先记住"哪些节点是展开的"与"哪些是已知的"。
+        # 之前这里无条件 expandAll()：用户折叠了尾翼那一支，改一次翼展、
+        # 触发一次重建，折叠状态就被抹掉——每次调参都得重新收起一遍。
+        old_items = getattr(self, "_tree_items", {})
+        prev_expanded = {cid for cid, it in old_items.items() if it.isExpanded()}
+        known = set(old_items.keys())
         self.tree.blockSignals(True)
         self.tree.clear()
         comps = state["components"]
@@ -625,6 +993,9 @@ class MainWindow(QMainWindow):
                 it.setText(0, f"{ROLE_ICON.get(c['role'], '·')} {c['name']}")
                 it.setText(1, c["label"])
                 it.setData(0, Qt.UserRole, c["id"])
+                # 名字单独存一份：显示文本前面带了角色图标，靠 split 反推名字
+                # 一旦部件名本身含空格就会高亮错件
+                it.setData(0, Qt.UserRole + 1, c["name"])
                 it.setForeground(1, Qt.gray)
                 if depth == 0:
                     parent_item.addTopLevelItem(it)
@@ -634,13 +1005,11 @@ class MainWindow(QMainWindow):
                 add_children(it, c["id"], depth + 1)
 
         add_children(self.tree, None, 0)
-        # 越界/穿模命中的部件在树里标红：3D 里可能被挡住，树是第二出口
-        for cid, it in getattr(self, "_tree_items", {}).items():
-            codes = self._issues_by_cid.get(cid)
-            if codes:
-                it.setForeground(0, QColor(ERR))
-                it.setToolTip(0, "；".join(sorted(set(codes))))
-        self.tree.expandAll()
+        self._paint_tree_issues()
+        # 已知节点沿用用户的展开/折叠状态；本次新出现的部件默认展开，
+        # 否则"刚加了一个短舱却看不见它在哪"。
+        for cid, it in self._tree_items.items():
+            it.setExpanded(True if (cid not in known or cid in prev_expanded) else False)
         if prev and prev in self._tree_items:
             self.tree.setCurrentItem(self._tree_items[prev])
         elif not prev and self._tree_items:
@@ -651,7 +1020,31 @@ class MainWindow(QMainWindow):
         cur = self.tree.currentItem()
         if cur is not None:
             # blockSignals 期间选中不会触发 currentItemChanged，这里手动补一次高亮
-            self.viewport.set_part_highlight(cur.text(0).split(" ", 1)[-1])
+            self.viewport.set_part_highlight(cur.data(0, Qt.UserRole + 1) or cur.text(0))
+            self._sync_preview_band()
+
+    def _paint_tree_issues(self):
+        """把校验结果画到树上：错误红、提示琥珀，状态列写短标签。
+
+        以前一律染红，于是"平尾后缘伸出机尾 0.22 m"这种模板就带的提示，
+        看起来和"两个部件真的插在一起"一样严重。颜色必须能区分严重度，
+        否则用户只能一个个点开提示页去看，红色也就失去了信息量。
+        """
+        for cid, it in getattr(self, "_tree_items", {}).items():
+            issues = self._issues_by_cid.get(cid) or []
+            if not issues:
+                continue
+            worst = "error" if any(i.get("severity") == "error" for i in issues) else "warn"
+            color = QColor(theme.ERR if worst == "error" else theme.WARN)
+            short = ISSUE_SHORT.get(issues[0].get("code"), ("需检查", "warn"))[0]
+            extra = f" 等 {len(issues)} 项" if len(issues) > 1 else ""
+            it.setText(1, f"{'✕' if worst == 'error' else '⚠'} {short}{extra}")
+            it.setForeground(0, color)
+            it.setForeground(1, color)
+            it.setToolTip(0, "\n".join(
+                f"[{'错误' if i.get('severity') == 'error' else '提示'}] {i.get('text', '')}"
+                + (f"\n→ {i['fix']}" if i.get("fix") else "")
+                for i in issues) + "\n\n双击可在下方预览带钉住该部件")
 
     def call_state(self):
         res = self.engine.call("model.state")
@@ -659,13 +1052,43 @@ class MainWindow(QMainWindow):
             return None
         return res["result"]
 
+    def _param_marks_for(self, cid, comp):
+        """把组合校验的提示落到具体参数行：{key: (severity, 说明)}。
+
+        只认「这个 code 是哪几个参数引起的」这张表。表里没有的 code
+        （例如两个部件纯几何撞在一起）不硬指某个参数——乱指比不指更糟。
+        """
+        marks = {}
+        issues = self._issues_by_cid.get(cid) or []
+        for it in issues:
+            keys = PARAM_MARKS.get((it.get("code"), (comp or {}).get("role")))
+            if not keys:
+                continue
+            text = it.get("text", "")
+            if it.get("fix"):
+                text += f"　→ {it['fix']}"
+            for k in keys:
+                marks.setdefault(k, (it.get("severity", "warn"), text))
+        return marks
+
     def _refresh_params(self):
+        """刷新参数面板。
+
+        用 sync_component 而不是 show_component：改一个参数后命令会回填
+        权威值，此时若整块面板重建，用户正在编辑的输入框会被销毁——
+        焦点丢失、刚输入未提交的内容消失，实测就是"打不进字"。
+        sync_component 内部只在结构真的变了（换部件 / 参数集变了）时才重建。
+        """
         state = self.call_state()
         if state is None:
             return
         cid = self._current_cid()
         comp = next((c for c in state["components"] if c["id"] == cid), None)
-        self.params.show_component(comp)
+        self.params.sync_component(comp, self._param_marks_for(cid, comp))
+        # 质量属性录入跟着选中部件走（它是"当前部件"的属性，不是整机的）
+        self.data.mass_panel.set_component(comp)
+        # 截面高亮跟着当前选中的截面走（重建后位置也可能变了）
+        self._sync_section_highlight(comp)
 
     def _refresh_visible(self):
         state = self.call_state()
@@ -677,7 +1100,9 @@ class MainWindow(QMainWindow):
         for c in state["components"]:
             it = QTreeWidgetItem([c["name"], ""])
             it.setData(0, Qt.UserRole, c["id"])
-            it.setCheckState(0, Qt.Checked if c["visible"] else Qt.Unchecked)
+            # 勾选框画在「可见」列：放在第 0 列会出现列头写"部件"、
+            # 底下却挂一个复选框的错位（本次修掉的老问题）
+            it.setCheckState(1, Qt.Checked if c["visible"] else Qt.Unchecked)
             it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
             self.lst_visible.addTopLevelItem(it)
             self._visible_items[c["name"]] = c["visible"]
@@ -701,8 +1126,10 @@ class MainWindow(QMainWindow):
         self._refresh_params()
         if cur is None:
             self.viewport.set_part_highlight(None)
+            self.preview_band.show_part(None)
             return
-        self.viewport.set_part_highlight(cur.text(0).split(" ", 1)[-1])
+        self.viewport.set_part_highlight(cur.data(0, Qt.UserRole + 1) or cur.text(0))
+        self._sync_preview_band()
 
     # ---------------------------------------------------------------- 部件预览
 
@@ -714,13 +1141,160 @@ class MainWindow(QMainWindow):
         cid = self._cid_of(it)
         if not cid:
             return
+        comps = (self.call_state() or {}).get("components", [])
+        cur = next((c for c in comps if c["id"] == cid), {})
         m = QMenu(self)
-        m.addAction("单独查看这个部件…", lambda: self._open_preview(cid))
+        m.addAction("钉住到预览带", lambda: self._pin_preview(cid))
+        m.addAction("放大查看（独立窗口）", lambda: self._open_preview(cid))
+        m.addSeparator()
+
+        # ---- 级别管理：父级与子级都在这里改（不动几何位置）----
+        lvl = m.addMenu("级别管理")
+        if cur.get("parent"):
+            lvl.addAction("解除父级（升为顶层，当前父件：%s）"
+                          % (cur.get("parent_name") or cur.get("parent")),
+                          lambda: self._set_parent(cid, ""))
+            lvl.addSeparator()
+        pick = lvl.addMenu("设父级为…")
+        forbid = {cid} | {c["id"] for c in self._descendants_of(cid, comps)}
+        cands = [c for c in comps if c["id"] not in forbid]
+        if cands:
+            for c in cands:
+                pick.addAction("%s  %s" % (ROLE_ICON.get(c["role"], "·"), c["name"]),
+                               lambda _=False, p=c["id"]: self._set_parent(cid, p))
+        else:
+            act = pick.addAction("（无可选父件）")
+            act.setEnabled(False)
+
+        kid = m.addMenu("添加子部件")
+        for role, label in (("fuselage", "机身"), ("main_wing", "主翼"),
+                            ("htail", "平尾"), ("vtail", "垂尾"),
+                            ("pod", "发动机短舱"), ("propeller", "螺旋桨")):
+            kid.addAction(label, lambda _=False, r=role: self._add_child(r, cid))
+
+        m.addSeparator()
+        m.addAction("复制  Ctrl+C", lambda: self._copy_comp(cid))
+        act_paste = m.addAction("粘贴为同级副本  Ctrl+V", self._paste_comp)
+        act_paste.setEnabled(bool(self._clip_id))
+        m.addSeparator()
         m.addAction("删除部件", lambda: (self._select_id(cid), self._delete_selected()))
         m.exec(self.tree.viewport().mapToGlobal(pos))
 
+    # ---------- 父子级 / 复制粘贴 ----------
+
+    @staticmethod
+    def _descendants_of(cid, comps):
+        """在界面拿到的部件列表上找后代（不查算例，菜单响应才够快）。"""
+        out, frontier, seen = [], [cid], {cid}
+        while frontier:
+            cur = frontier.pop(0)
+            for c in comps:
+                if c.get("parent") == cur and c["id"] not in seen:
+                    seen.add(c["id"])
+                    out.append(c)
+                    frontier.append(c["id"])
+        return out
+
+    def _set_parent(self, cid, parent):
+        r = self._call("model.setParent", {"id": cid, "parent": parent or ""})
+        if r:
+            self._refresh_all()
+            self._status("已设为子部件" if parent else "已解除父级", theme.OK)
+
+    def _add_child(self, role, parent):
+        r = self._call("model.add", {"role": role, "parent": parent})
+        if r:
+            self._refresh_all()
+            self._select_id(r["id"])
+            self._build()
+            self._status("已添加子部件", theme.OK)
+
+    def _copy_comp(self, cid=None):
+        cid = cid or self._current_cid()
+        if not cid:
+            self._status("先在左侧选择一个部件", theme.WARN)
+            return
+        comps = (self.call_state() or {}).get("components", [])
+        name = next((c["name"] for c in comps if c["id"] == cid), cid)
+        self._clip_id = cid
+        self._status(f"已复制：{name}（Ctrl+V 粘贴为同级副本）", theme.ACCENT)
+
+    def _paste_comp(self):
+        if not self._clip_id:
+            self._status("剪贴板里没有部件（先 Ctrl+C 复制）", theme.WARN)
+            return
+        r = self._call("model.duplicate", {"id": self._clip_id})
+        if r:
+            self._refresh_all()
+            self._select_id(r["id"])
+            self._build()
+            self._status("已粘贴为同级副本", theme.OK)
+
+    def _on_part_picked(self, name):
+        """视口里点中部件 → 树上跟着选中它。
+
+        点空白处不发名字（视口那边发空串），这里直接忽略：用户点空白通常
+        是想转视角，不是想取消选中；取消选中用 Esc 或点树上的空白。
+        """
+        if not name:
+            return
+        comps = (self.call_state() or {}).get("components", [])
+        cid = next((c["id"] for c in comps if c["name"] == name), None)
+        if cid:
+            self._select_id(cid)
+
+    def _copy_shortcut(self):
+        """Ctrl+C：焦点在输入框里就让输入框自己复制文本。"""
+        w = QApplication.focusWidget()
+        if isinstance(w, (QLineEdit, QTextEdit, QPlainTextEdit)):
+            return
+        self._copy_comp()
+
+    def _paste_shortcut(self):
+        w = QApplication.focusWidget()
+        if isinstance(w, (QLineEdit, QTextEdit, QPlainTextEdit)):
+            return
+        self._paste_comp()
+
+
+    def _pin_preview(self, cid):
+        """把某个部件固定到预览带（不随树上选中变化）。"""
+        self._select_id(cid)
+        ctx = self._part_ctx(cid)
+        if ctx is None:
+            self._status("未找到该部件", theme.WARN)
+            return
+        self.preview_band.btn_pin.setChecked(True)
+        self.preview_band.show_part(ctx)
+        self._status(f"已钉住：{ctx['name']}", theme.ACCENT)
+
+    def _sync_preview_band(self):
+        """预览带跟随当前选中（钉住时不动）。"""
+        cid = self._current_cid()
+        if cid is None:
+            self.preview_band.show_part(None)
+            return
+        if self.preview_band.is_pinned() and self.preview_band.current_id() not in (None, cid):
+            return
+        ctx = self._part_ctx(cid)
+        if ctx is None:
+            self.preview_band.show_part(None)
+            return
+        self.preview_band.show_part(ctx)
+
+    def _toggle_band(self, on):
+        band = self.preview_band
+        if on:
+            band.setVisible(True)
+            band.set_collapsed(False)
+            self.center_split.setSizes([max(360, self.height() - 300), 260])
+        else:
+            band.setVisible(False)
+        if hasattr(self, "act_band"):
+            self.act_band.setChecked(on)
+
     def _open_preview(self, cid):
-        """打开（或前置）某个部件的单独预览窗口。"""
+        """打开（或前置）某个部件的独立预览窗口（细节校对用）。"""
         if not cid:
             return
         win = self._previews.get(cid)
@@ -731,7 +1305,7 @@ class MainWindow(QMainWindow):
 
         ctx = self._part_ctx(cid)
         if ctx is None:
-            self._status("未找到该部件", WARN)
+            self._status("未找到该部件", theme.WARN)
             return
         win = PartPreview(cid, ctx["name"], ctx["label"],
                           ctx["obj"], ctx["groups"], ctx["group"], ctx["stats"],
@@ -741,7 +1315,7 @@ class MainWindow(QMainWindow):
         return win
 
     def _part_ctx(self, cid):
-        """把"部件 id"翻译成预览窗口需要的一整套参数（几何路径 + 分组 + 摘要）。"""
+        """把"部件 id"翻译成预览需要的一整套参数（几何路径 + 分组 + 摘要）。"""
         state = self.call_state()
         if state is None:
             return None
@@ -761,13 +1335,15 @@ class MainWindow(QMainWindow):
             stats = (f"三角面 {info.get('triangles', 0):,} · "
                      f"{b[1] - b[0]:.2f} × {b[3] - b[2]:.2f} × {b[5] - b[4]:.2f} m"
                      f"（长×宽×高）")
-        return {"name": comp["name"], "label": comp["label"], "role": comp["role"],
+        return {"id": cid, "name": comp["name"], "label": comp["label"],
+                "role": comp["role"],
                 "obj": res.get("mesh_path"), "groups": groups,
                 "group": f"comp_{idx}" if idx is not None else None,
                 "stats": stats}
 
     def _reload_previews(self):
-        """主窗口几何重建后，同步刷新所有开着的预览窗口。"""
+        """几何重建后同步刷新：预览带 + 开着的独立预览窗口。"""
+        self._sync_preview_band()
         for cid, win in list(self._previews.items()):
             if not win.isVisible():
                 continue
@@ -777,7 +1353,7 @@ class MainWindow(QMainWindow):
 
     def _on_visible_toggle(self, item, col):
         cid = item.data(0, Qt.UserRole)
-        vis = item.checkState(0) == Qt.Checked
+        vis = item.checkState(1) == Qt.Checked
         if cid:
             self._call("model.setVisible", {"id": cid, "visible": vis}, quiet=True)
             self._visible_items[item.text(0)] = vis
@@ -793,7 +1369,7 @@ class MainWindow(QMainWindow):
             return
         ok = self.viewport.screenshot(path)
         self._status("截图已保存" if ok else "截图失败（当前渲染后端不支持）",
-                     OK if ok else ERR)
+                     theme.OK if ok else theme.ERR)
 
     def _about(self):
         QMessageBox.about(
@@ -801,7 +1377,7 @@ class MainWindow(QMainWindow):
             "<h3>FlyUI Studio 0.2.0（M2 参数化）</h3>"
             "<p>三类部件参数面板 · 实时重建 · 质量属性录入 · 越界与穿模粗判 · "
             "撤销重做 · 授权骨架。</p>"
-            "<p style='color:#d29922'>几何后端：解析几何预览（未接 OpenVSP）。<br>"
+            f"<p style='color:{theme.WARN}'>几何后端：解析几何预览（未接 OpenVSP）。<br>"
             "显示的所有几何量均为外形包络近似值，不得作为工程结论。<br>"
             "质量属性默认均质假设，未含内部结构、设备与载荷。</p>")
 
@@ -826,10 +1402,10 @@ class MainWindow(QMainWindow):
             if p["task_id"] == self._pending_task:
                 self.progress.setValue(max(2, p.get("percent", 0)))
                 if p.get("message"):
-                    self._status(f"正在重建几何：{p['message']}…", ACCENT)
+                    self._status(f"正在重建几何：{p['message']}…", theme.ACCENT)
         elif topic == "task.started":
             if p["task_id"] == self._pending_task:
-                self._status("内核计算中…", ACCENT)
+                self._status("内核计算中…", theme.ACCENT)
         elif topic == "task.finished":
             if p["task_id"] == self._pending_task:
                 self._pending_task = None
@@ -838,14 +1414,29 @@ class MainWindow(QMainWindow):
                 self._last_result = res
                 self.data.show_result(res)
                 self.data.show_parts(res.get("components"))
+                # 几何核对必须排在 show_parts 之后：它要用部件 id → 中文名 的映射
+                self.data.show_readback(res.get("readback"),
+                                        res.get("param_missed"))
                 self.data.show_mass(res.get("mass"))
                 inter = res.get("interference") or {}
                 self.data.show_issues(inter)
                 name_by_cid = {c["id"]: c["name"] for c in res.get("components", [])}
-                self._issues_by_cid = dict(inter.get("by_component") or {})
-                self.viewport.set_issue_parts(
-                    {name_by_cid[cid] for cid in self._issues_by_cid
-                     if cid in name_by_cid})
+                # 按部件归集完整条目（不只是 code）：树上要写短标签、
+                # 参数行要写"超了多少"，都需要原文
+                by_cid = {}
+                for item in (inter.get("issues") or []):
+                    for cid in (item.get("ids") or []):
+                        by_cid.setdefault(cid, []).append(item)
+                self._issues_by_cid = by_cid
+                # 3D 着色同样区分严重度：错误红、提示琥珀
+                sev_by_name = {}
+                for cid, items in by_cid.items():
+                    if cid not in name_by_cid:
+                        continue
+                    sev_by_name[name_by_cid[cid]] = (
+                        "error" if any(i.get("severity") == "error" for i in items)
+                        else "warn")
+                self.viewport.set_issue_parts(sev_by_name)
                 for w in (res.get("warnings") or []):
                     self.data.append_log("warn", w)
                 if res.get("mesh_path"):
@@ -856,7 +1447,7 @@ class MainWindow(QMainWindow):
                                                 keep_view=self._view_primed)
                     self._view_primed = True
                     if not ok:
-                        self._status("几何已生成，但视图加载失败", WARN)
+                        self._status("几何已生成，但视图加载失败", theme.WARN)
                     self._reload_previews()
                 self._refresh_all()
                 st = res.get("stats", {}).get("envelope", {})
@@ -871,7 +1462,7 @@ class MainWindow(QMainWindow):
                     f"重建完成 · {res.get('stats', {}).get('triangles', 0):,} 面 · "
                     f"{res.get('elapsed_ms', 0):.0f} ms · "
                     f"长 {st.get('length', 0):.2f} m / 展 {st.get('span', 0):.2f} m"
-                    + tail, OK)
+                    + tail, theme.OK)
                 self.lbl_rev.setText(f"revision {res.get('revision')}")
                 if self._build_again:
                     self._build_again = False
@@ -882,7 +1473,7 @@ class MainWindow(QMainWindow):
                 self.progress.setVisible(False)
                 e = p.get("error") or {}
                 self.data.append_log("error", f"{e.get('code')} {e.get('message')}")
-                self._status(f"重建失败：{e.get('message', '')}", ERR)
+                self._status(f"重建失败：{e.get('message', '')}", theme.ERR)
                 if self._build_again:
                     self._build_again = False
                     QTimer.singleShot(60, self._build)

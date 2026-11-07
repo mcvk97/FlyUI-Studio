@@ -54,3 +54,10 @@ venv/
 # ---- 界面检查产生的临时工作目录（截图保留）----
 src/v0.2/flyui/shots/work/
 src/v0.2/flyui/shots/work*/
+
+# ---- 外部 SDK / 运行期产物（2026-11-07 补）----
+/OpenVSP-3.42.3-win64/
+/case.json
+/shots/
+src/v0.2/flyui/shots/
+src/v0.2/flyui/tools/probe_*_result.json

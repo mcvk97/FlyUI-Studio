@@ -27,11 +27,13 @@ REAL = os.environ.get("FLYUI_UI_REAL") == "1"
 if not REAL:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QCoreApplication, QEvent  # noqa: E402
-from PySide6.QtGui import QColor, QFocusEvent       # noqa: E402
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt   # noqa: E402
+from PySide6.QtGui import QColor, QFocusEvent, QWheelEvent                 # noqa: E402
 
+from core.model.case import is_section_group
 from host.main_window import MainWindow             # noqa: E402
-from host.theme import ERR, init_app                # noqa: E402
+from host import theme                              # noqa: E402
+from host.theme import init_app                     # noqa: E402
 from app.engine import Engine                       # noqa: E402
 
 SHOTS = os.path.join(ROOT, "shots")
@@ -100,17 +102,47 @@ def main():
     params = win.params
     groups = [g for g in params._groups.keys()]
     editors = len(params._editors)
-    expect = len(params._comp["params_cn"]) if params._comp else 0
+    # 逐站位/逐段的参数搬到了「截面编辑」分区（一次只看一个截面），
+    # 所以这里的控件数 = 整体参数数，不再包含逐段参数。
+    expect = 0
+    if params._comp:
+        for spec in params._comp["params_cn"]:
+            g = spec.get("group") or "基本"
+            # 逐截面/逐段的行由「截面编辑」区呈现，不计入整体参数。
+            # 判定必须与实现同一套（术语已从"第1站位"改为"第1截面"）。
+            if is_section_group(g):
+                continue
+            # 截面数也画在「截面编辑」区标题行上，不是参数分组里的一行
+            if spec.get("key") == "sec_count":
+                continue
+            expect += 1
+    sec_editors = 0
+    if getattr(params, "_sec_editor", None):
+        sec_editors = len(params._sec_editor._editors)
+    # 质量属性已搬到「报告」页（2026-11-07），参数面板里不该再出现这个分组；
+    # 同时报告页必须有录入区，否则等于功能丢了。
+    mass_in_report = hasattr(win.data, "mass_panel") and \
+        bool(getattr(win.data.mass_panel, "_widgets", None))
+    # 机身的分组从"总体/截面/质量属性"精简为"总体 + 截面编辑"两段
+    # （截面数与形状都搬进截面编辑区，质量属性搬到报告页）
     check("参数面板按分组渲染且控件齐全",
-          editors == expect and "质量属性" in groups and len(groups) >= 3,
-          f"{len(groups)} 组 / {editors} 个控件（应 {expect}）")
+          editors == expect and "质量属性" not in groups and len(groups) >= 2
+          and mass_in_report,
+          f"{len(groups)} 组 / {editors} 个控件（应 {expect}）+ 截面区 {sec_editors} 个"
+          f"；质量属性在报告页={mass_in_report}")
 
     # ---------- 3 面板改数值 → 命令 → 重建闭环 ----------
-    wing_item = next(it for cid, it in win._tree_items.items()
-                     if cid == next(c["id"] for c in win.call_state()["components"]
-                                    if c["role"] == "main_wing"))
-    win.tree.setCurrentItem(wing_item)
-    pump(app, 0.2)
+    def cid_of_role(role):
+        return next(c["id"] for c in win.call_state()["components"] if c["role"] == role)
+
+    def select(cid):
+        # 按 id 选取，不缓存 QTreeWidgetItem：每次重建树都会 clear()，
+        # 旧 item 指向已删除的 C++ 对象，再用就 RuntimeError。
+        win._select_id(cid)
+        pump(app, 0.2)
+
+    wing_cid = cid_of_role("main_wing")
+    select(wing_cid)
     rev0 = eng.case.revision
     span_ed = win.params._editors.get("span")
     span_ed.setValue(12.5)
@@ -135,9 +167,9 @@ def main():
                if c["role"] == "main_wing")
     check("翼型下拉可改并写回算例", has_combo and val == "NACA 4412", f"当前 {val}")
 
-    # ---------- 5 质量属性区 ----------
+    # ---------- 5 质量属性区（报告 → 质量属性） ----------
     mass_before = (win._last_result or {}).get("mass", {}).get("total_mass_kg", 0)
-    mat = win.params._mass_widgets.get("material")
+    mat = win.data.mass_panel._widgets.get("material")
     mat.setCurrentIndex(mat.findData("钢"))
     pump(app, 0.3)
     wait_build(app, win)
@@ -152,11 +184,7 @@ def main():
 
     # ---------- 6 越界 → 三处标红 ----------
     win.data.setCurrentIndex(3)          # 提示页
-    pod_item = next(it for cid, it in win._tree_items.items()
-                    if cid == next(c["id"] for c in win.call_state()["components"]
-                                   if c["role"] == "pod"))
-    win.tree.setCurrentItem(pod_item)
-    pump(app, 0.2)
+    select(cid_of_role("pod"))
     y_before = next(c["params"]["y_pos"] for c in win.call_state()["components"]
                     if c["role"] == "pod")
     win.params._editors["y_pos"].setValue(8.0)
@@ -164,14 +192,18 @@ def main():
     wait_build(app, win)
     pod_cid = next(c["id"] for c in win.call_state()["components"] if c["role"] == "pod")
     tree_item = win._tree_items[pod_cid]
-    red = tree_item.foreground(0).color() == QColor(ERR)
+    # 越界（X_POD_OUTSIDE）是提示级：应当琥珀，不是红。只有错误级才用红。
+    color = tree_item.foreground(0).color()
+    marked = color in (QColor(theme.ERR), QColor(theme.WARN))
+    amber = color == QColor(theme.WARN)
     issue_rows = win.data.tbl_issues.rowCount()
     vp_red = len(win.viewport._issue_names)
-    check("越界后树标红 / 提示列表有行" + ("/ 3D 标红集合非空" if REAL else ""),
-          red and issue_rows > 0 and (vp_red > 0 if REAL else True),
-          f"树红 {red}，提示 {issue_rows} 行，3D 标红 {vp_red} 个部件")
+    check("越界后树标色（提示=琥珀）/ 提示列表有行"
+          + ("/ 3D 标记集合非空" if REAL else ""),
+          marked and amber and issue_rows > 0 and (vp_red > 0 if REAL else True),
+          f"树色 {color.name()} amber={amber}，提示 {issue_rows} 行，3D 标记 {vp_red} 个")
     pump(app, 0.3)
-    shot(win, "m2_03_越界标红.png")
+    shot(win, "m2_03_越界标色.png")
     if REAL:
         vp_shot = os.path.join(SHOTS, "m2_05_三维标红.png")
         ok3d = win.viewport.screenshot(vp_shot)
@@ -215,13 +247,91 @@ def main():
     check("参数分组可折叠/展开", collapsed, f"折叠后可见={not collapsed}")
 
     # ---------- 11 影响提示 ----------
+    # 先选回主翼：此时若还停在尾翼上，底部那行显示的是尾翼的校验提示，
+    # 断言"非空"会假通过。必须比对的是"被聚焦参数自己的说明"。
+    select(wing_cid)
     ed = win.params._editors["span"]
     app.sendEvent(ed, QFocusEvent(QEvent.FocusIn))
     pump(app, 0.15)
     hint = win.params.impact.text()
-    check("聚焦参数显示影响提示", bool(hint.strip()), hint[:28])
+    spec = next(s for s in win.params._comp["params_cn"] if s["key"] == "span")
+    want = (spec.get("impact") or spec["desc"])[:8]
+    check("聚焦参数显示该参数的影响提示", bool(want) and want in hint,
+          f"期望含“{want}”，实际“{hint[:26]}”")
 
     shot(win, "m2_04_参数面板.png")
+
+    # ---------- 12 滚轮不改值 ----------
+    # 数值控件是「滑块 + 数字框」（SliderField）：**两半都必须不吃滚轮**。
+    # 滑块这半原来会吃——滚页面时鼠标扫过就改值，改完直接触发重建。
+    fld = win.params._editors["span"]
+    num = getattr(fld, "field", fld)      # SliderField → 内部 NumericField
+    sld = getattr(fld, "slider", None)
+    v0 = num.value()
+    pos0 = sld.value() if sld is not None else None
+    wheel = QWheelEvent(QPointF(6, 6), QPointF(6, 6), QPoint(0, 0), QPoint(0, 120),
+                        Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
+    app.sendEvent(fld, wheel)
+    app.sendEvent(num, wheel)
+    app.sendEvent(num.edit, wheel)
+    if sld is not None:
+        app.sendEvent(sld, wheel)
+    pump(app, 0.1)
+    check("滚轮不改参数（滑块与数字框都不动）",
+          abs(num.value() - v0) < 1e-9 and not win._pending_task
+          and (sld is None or sld.value() == pos0),
+          f"值 {v0} → {num.value()}")
+
+    # ---------- 13 ◀ ▶ 步进 ----------
+    # 三次点击之间不 pump：点一次就会排一次重建，事件循环一转面板就重建了，
+    # 手里的控件引用会变成已删除的 C++ 对象。读值本身是同步的，不需要 pump。
+    fld = win.params._editors["span"]
+    num = getattr(fld, "field", fld)
+    step = num.singleStep()
+    v0 = num.value()
+    num.btn_next.click()
+    up = num.value()
+    num.btn_prev.click()
+    num.btn_prev.click()
+    down = num.value()
+    check("◀ ▶ 单次步进等于步长",
+          abs(up - (v0 + step)) < 1e-6 and abs(down - (v0 - step)) < 1e-6,
+          f"步长 {step}：{v0} →+ {up} →- {down}")
+    wait_build(app, win)
+
+    # ---------- 14 部件预览带 ----------
+    cid_now = win._current_cid()
+    band_ok = win.preview_band.current_id() == cid_now
+    win.preview_band.btn_pin.setChecked(True)
+    other = next(c["id"] for c in win.call_state()["components"] if c["id"] != cid_now)
+    select(other)
+    pinned_ok = win.preview_band.current_id() == cid_now
+    win.preview_band.btn_pin.setChecked(False)
+    select(cid_now)
+    check("部件预览带跟随选中，钉住后不跟随",
+          band_ok and pinned_ok,
+          f"跟随 {band_ok}，钉住后仍为原部件 {pinned_ok}")
+
+    win.preview_band.set_collapsed(True)
+    pump(app, 0.1)
+    collapsed_band = win.preview_band.is_collapsed() and win.preview_band.height() <= 32
+    win.preview_band.set_collapsed(False)
+    pump(app, 0.1)
+    check("预览带可最小化并还原",
+          collapsed_band and not win.preview_band.is_collapsed(),
+          f"最小化 {collapsed_band}")
+
+    # ---------- 15 深浅主题即时切换 ----------
+    win._switch_theme("light")
+    pump(app, 0.3)
+    light_ok = (not theme.is_dark()) and theme.BG0 == "#f4f6f9" \
+        and "f4f6f9" in app.styleSheet()
+    shot(win, "m2_06_浅色主题.png")
+    win._switch_theme("dark")
+    pump(app, 0.3)
+    back_ok = theme.is_dark() and theme.BG0 == "#0e1218" and "0e1218" in app.styleSheet()
+    check("深浅主题即时切换（QSS 与令牌同步）", light_ok and back_ok,
+          f"切浅色 {light_ok}，切回深色 {back_ok}")
 
     ok = all(r[1] for r in results)
     print(f"\n结论：{sum(1 for r in results if r[1])}/{len(results)} 通过 → "

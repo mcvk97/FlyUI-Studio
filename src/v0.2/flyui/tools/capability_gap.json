@@ -1,0 +1,2246 @@
+{
+  "roles": {
+    "fuselage": {
+      "geom": "FUSELAGE",
+      "interface": [
+        {
+          "key": "length",
+          "status": "已覆盖",
+          "note": ""
+        },
+        {
+          "key": "max_width",
+          "status": "已覆盖",
+          "note": ""
+        },
+        {
+          "key": "max_height",
+          "status": "已覆盖",
+          "note": ""
+        },
+        {
+          "key": "nose_ratio",
+          "status": "已覆盖",
+          "note": ""
+        },
+        {
+          "key": "tail_ratio",
+          "status": "已覆盖",
+          "note": ""
+        },
+        {
+          "key": "n_sections",
+          "status": "空转",
+          "note": "未接（应接 InsertXSec 加站位）"
+        },
+        {
+          "key": "xsec_shape",
+          "status": "已覆盖",
+          "note": ""
+        },
+        {
+          "key": "xsec_width",
+          "status": "已覆盖",
+          "note": ""
+        },
+        {
+          "key": "xsec_height",
+          "status": "已覆盖",
+          "note": ""
+        },
+        {
+          "key": "fillet",
+          "status": "已覆盖",
+          "note": ""
+        }
+      ],
+      "available_in_kernel": [
+        {
+          "group": "Shape",
+          "name": "Tess_U",
+          "desc": "Number of tessellated curves in the U direction"
+        },
+        {
+          "group": "Shape",
+          "name": "Tess_W",
+          "desc": "Number of tessellated curves in the W direction"
+        },
+        {
+          "group": "Shape",
+          "name": "Wake",
+          "desc": "Flag that indicates if this WingGeom has wakes attached"
+        },
+        {
+          "group": "Sym",
+          "name": "Sym_Planar_Flag",
+          "desc": "Default Description"
+        },
+        {
+          "group": "Sym",
+          "name": "Sym_Axial_Flag",
+          "desc": "Default Description"
+        },
+        {
+          "group": "EndCap",
+          "name": "CapUMinOption",
+          "desc": "Type of End Cap on Fuselage Nose"
+        },
+        {
+          "group": "EndCap",
+          "name": "CapUMinSweepFlag",
+          "desc": "Flag to stretch end cap length for sweep"
+        },
+        {
+          "group": "EndCap",
+          "name": "CapUMaxOption",
+          "desc": "Type of End Cap on Fuselage Tail"
+        },
+        {
+          "group": "EndCap",
+          "name": "CapUMaxSweepFlag",
+          "desc": "Flag to stretch end cap length for sweep"
+        },
+        {
+          "group": "Design",
+          "name": "Length",
+          "desc": "Length of fuselage"
+        },
+        {
+          "group": "Design",
+          "name": "OrderPolicy",
+          "desc": "XSec ordering policy for fuselage"
+        },
+        {
+          "group": "XSec",
+          "name": "SectTess_U",
+          "desc": "Number of tessellated curves in the U direction for this section"
+        },
+        {
+          "group": "XSec",
+          "name": "AllSym",
+          "desc": "Set all skinning parameters equal."
+        },
+        {
+          "group": "XSec",
+          "name": "TopLCurveSet",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopRCurveSet",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopLRSlewEq",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopLRStrengthEq",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopLRCurveEq",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopLAngle",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopLSlew",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopLStrength",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopLCurve",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopRSlew",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopRStrength",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopRCurve",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "RightLRSlewEq",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "RightLRStrengthEq",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "RightLRCurveEq",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "RightLAngle",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "RightLSlew",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "RightLStrength",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "RightLCurve",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "RightRSlew",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "RightRStrength",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "RightRCurve",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "FwdCluster",
+          "desc": "Forward Tess Cluster Control"
+        },
+        {
+          "group": "XSec",
+          "name": "AftCluster",
+          "desc": "Aft Tess Cluster Control"
+        },
+        {
+          "group": "XSec",
+          "name": "YLocPercent",
+          "desc": "Y distance of cross section as a percent of fuselage length"
+        },
+        {
+          "group": "XSec",
+          "name": "ZLocPercent",
+          "desc": "Z distance of cross section as a percent of fuselage length"
+        },
+        {
+          "group": "XSec",
+          "name": "XRotate",
+          "desc": "Rotation about x-axis of cross section"
+        },
+        {
+          "group": "XSec",
+          "name": "YRotate",
+          "desc": "Rotation about y-axis of cross section"
+        },
+        {
+          "group": "XSec",
+          "name": "ZRotate",
+          "desc": "Rotation about z-axis of cross section"
+        },
+        {
+          "group": "XSec",
+          "name": "Spin",
+          "desc": "Shift curve parameterization"
+        },
+        {
+          "group": "XSec",
+          "name": "RefLength",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "SectTess_U",
+          "desc": "Number of tessellated curves in the U direction for this section"
+        },
+        {
+          "group": "XSec",
+          "name": "AllSym",
+          "desc": "Set all skinning parameters equal."
+        },
+        {
+          "group": "XSec",
+          "name": "ContinuityTop",
+          "desc": "Skinning continuity enforced on top of curve"
+        },
+        {
+          "group": "XSec",
+          "name": "TopLCurveSet",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopRCurveSet",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopLRCurveEq",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopLAngle",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopLSlew",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopLStrength",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopLCurve",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopRCurve",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "RightLRCurveEq",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "RightLAngle",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "RightLSlew",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "RightLStrength",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "RightLCurve",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "RightRCurve",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "FwdCluster",
+          "desc": "Forward Tess Cluster Control"
+        },
+        {
+          "group": "XSec",
+          "name": "AftCluster",
+          "desc": "Aft Tess Cluster Control"
+        },
+        {
+          "group": "XSec",
+          "name": "XLocPercent",
+          "desc": "X distance of cross section as a percent of fuselage length"
+        },
+        {
+          "group": "XSec",
+          "name": "YLocPercent",
+          "desc": "Y distance of cross section as a percent of fuselage length"
+        },
+        {
+          "group": "XSec",
+          "name": "ZLocPercent",
+          "desc": "Z distance of cross section as a percent of fuselage length"
+        },
+        {
+          "group": "XSec",
+          "name": "XRotate",
+          "desc": "Rotation about x-axis of cross section"
+        },
+        {
+          "group": "XSec",
+          "name": "YRotate",
+          "desc": "Rotation about y-axis of cross section"
+        },
+        {
+          "group": "XSec",
+          "name": "ZRotate",
+          "desc": "Rotation about z-axis of cross section"
+        },
+        {
+          "group": "XSec",
+          "name": "Spin",
+          "desc": "Shift curve parameterization"
+        },
+        {
+          "group": "XSec",
+          "name": "RefLength",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "SectTess_U",
+          "desc": "Number of tessellated curves in the U direction for this section"
+        },
+        {
+          "group": "XSec",
+          "name": "AllSym",
+          "desc": "Set all skinning parameters equal."
+        },
+        {
+          "group": "XSec",
+          "name": "ContinuityTop",
+          "desc": "Skinning continuity enforced on top of curve"
+        },
+        {
+          "group": "XSec",
+          "name": "TopLCurveSet",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopRCurveSet",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopLRCurveEq",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopLAngle",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopLSlew",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopLStrength",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopLCurve",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopRCurve",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "RightLRCurveEq",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "RightLAngle",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "RightLSlew",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "RightLStrength",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "RightLCurve",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "RightRCurve",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "FwdCluster",
+          "desc": "Forward Tess Cluster Control"
+        },
+        {
+          "group": "XSec",
+          "name": "AftCluster",
+          "desc": "Aft Tess Cluster Control"
+        },
+        {
+          "group": "XSec",
+          "name": "XLocPercent",
+          "desc": "X distance of cross section as a percent of fuselage length"
+        },
+        {
+          "group": "XSec",
+          "name": "YLocPercent",
+          "desc": "Y distance of cross section as a percent of fuselage length"
+        },
+        {
+          "group": "XSec",
+          "name": "ZLocPercent",
+          "desc": "Z distance of cross section as a percent of fuselage length"
+        },
+        {
+          "group": "XSec",
+          "name": "XRotate",
+          "desc": "Rotation about x-axis of cross section"
+        },
+        {
+          "group": "XSec",
+          "name": "YRotate",
+          "desc": "Rotation about y-axis of cross section"
+        },
+        {
+          "group": "XSec",
+          "name": "ZRotate",
+          "desc": "Rotation about z-axis of cross section"
+        },
+        {
+          "group": "XSec",
+          "name": "Spin",
+          "desc": "Shift curve parameterization"
+        },
+        {
+          "group": "XSec",
+          "name": "RefLength",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "SectTess_U",
+          "desc": "Number of tessellated curves in the U direction for this section"
+        },
+        {
+          "group": "XSec",
+          "name": "AllSym",
+          "desc": "Set all skinning parameters equal."
+        },
+        {
+          "group": "XSec",
+          "name": "ContinuityTop",
+          "desc": "Skinning continuity enforced on top of curve"
+        },
+        {
+          "group": "XSec",
+          "name": "TopLCurveSet",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopRCurveSet",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopLRCurveEq",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopLAngle",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopLSlew",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopLStrength",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopLCurve",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopRCurve",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "RightLRCurveEq",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "RightLAngle",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "RightLSlew",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "RightLStrength",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "RightLCurve",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "RightRCurve",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "FwdCluster",
+          "desc": "Forward Tess Cluster Control"
+        },
+        {
+          "group": "XSec",
+          "name": "AftCluster",
+          "desc": "Aft Tess Cluster Control"
+        },
+        {
+          "group": "XSec",
+          "name": "XLocPercent",
+          "desc": "X distance of cross section as a percent of fuselage length"
+        },
+        {
+          "group": "XSec",
+          "name": "YLocPercent",
+          "desc": "Y distance of cross section as a percent of fuselage length"
+        },
+        {
+          "group": "XSec",
+          "name": "ZLocPercent",
+          "desc": "Z distance of cross section as a percent of fuselage length"
+        },
+        {
+          "group": "XSec",
+          "name": "XRotate",
+          "desc": "Rotation about x-axis of cross section"
+        },
+        {
+          "group": "XSec",
+          "name": "YRotate",
+          "desc": "Rotation about y-axis of cross section"
+        },
+        {
+          "group": "XSec",
+          "name": "ZRotate",
+          "desc": "Rotation about z-axis of cross section"
+        },
+        {
+          "group": "XSec",
+          "name": "Spin",
+          "desc": "Shift curve parameterization"
+        },
+        {
+          "group": "XSec",
+          "name": "RefLength",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "SectTess_U",
+          "desc": "Number of tessellated curves in the U direction for this section"
+        },
+        {
+          "group": "XSec",
+          "name": "AllSym",
+          "desc": "Set all skinning parameters equal."
+        },
+        {
+          "group": "XSec",
+          "name": "TopLCurveSet",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopRCurveSet",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopLRSlewEq",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopLRStrengthEq",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopLRCurveEq",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopLAngle",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopLSlew",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopLStrength",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopLCurve",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopRSlew",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopRStrength",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "TopRCurve",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "RightLRSlewEq",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "RightLRStrengthEq",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "RightLRCurveEq",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "RightLAngle",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "RightLSlew",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "RightLStrength",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "RightLCurve",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "RightRSlew",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "RightRStrength",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "RightRCurve",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "FwdCluster",
+          "desc": "Forward Tess Cluster Control"
+        },
+        {
+          "group": "XSec",
+          "name": "AftCluster",
+          "desc": "Aft Tess Cluster Control"
+        },
+        {
+          "group": "XSec",
+          "name": "YLocPercent",
+          "desc": "Y distance of cross section as a percent of fuselage length"
+        },
+        {
+          "group": "XSec",
+          "name": "ZLocPercent",
+          "desc": "Z distance of cross section as a percent of fuselage length"
+        },
+        {
+          "group": "XSec",
+          "name": "XRotate",
+          "desc": "Rotation about x-axis of cross section"
+        },
+        {
+          "group": "XSec",
+          "name": "YRotate",
+          "desc": "Rotation about y-axis of cross section"
+        },
+        {
+          "group": "XSec",
+          "name": "ZRotate",
+          "desc": "Rotation about z-axis of cross section"
+        },
+        {
+          "group": "XSec",
+          "name": "Spin",
+          "desc": "Shift curve parameterization"
+        },
+        {
+          "group": "XSec",
+          "name": "RefLength",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "Theta",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "Scale",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "DeltaX",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "DeltaY",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "ShiftLE",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "Theta",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "Scale",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "DeltaX",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "DeltaY",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "ShiftLE",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "Ellipse_Height",
+          "desc": "Height of the Ellipse Cross-Section"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "Ellipse_Width",
+          "desc": "Width of the Ellipse Cross-Section"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "Theta",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "Scale",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "DeltaX",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "DeltaY",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "ShiftLE",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "Ellipse_Height",
+          "desc": "Height of the Ellipse Cross-Section"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "Ellipse_Width",
+          "desc": "Width of the Ellipse Cross-Section"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "Theta",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "Scale",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "DeltaX",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "DeltaY",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "ShiftLE",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "Ellipse_Height",
+          "desc": "Height of the Ellipse Cross-Section"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "Ellipse_Width",
+          "desc": "Width of the Ellipse Cross-Section"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "Theta",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "Scale",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "DeltaX",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "DeltaY",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "ShiftLE",
+          "desc": "Default Description"
+        }
+      ]
+    },
+    "main_wing": {
+      "geom": "WING",
+      "interface": [
+        {
+          "key": "span",
+          "status": "已覆盖",
+          "note": ""
+        },
+        {
+          "key": "root_chord",
+          "status": "已覆盖",
+          "note": ""
+        },
+        {
+          "key": "tip_chord",
+          "status": "已覆盖",
+          "note": ""
+        },
+        {
+          "key": "sweep",
+          "status": "已覆盖",
+          "note": ""
+        },
+        {
+          "key": "twist",
+          "status": "已覆盖",
+          "note": ""
+        },
+        {
+          "key": "dihedral",
+          "status": "已覆盖",
+          "note": ""
+        },
+        {
+          "key": "incidence",
+          "status": "已覆盖",
+          "note": ""
+        },
+        {
+          "key": "airfoil",
+          "status": "已覆盖",
+          "note": ""
+        },
+        {
+          "key": "x_pos",
+          "status": "已覆盖",
+          "note": ""
+        },
+        {
+          "key": "z_pos",
+          "status": "已覆盖",
+          "note": ""
+        },
+        {
+          "key": "spar_segments",
+          "status": "空转",
+          "note": "未接（应接 Shape.Tess_U）"
+        },
+        {
+          "key": "chord_segments",
+          "status": "空转",
+          "note": "未接（应接 Shape.Tess_W）"
+        }
+      ],
+      "available_in_kernel": [
+        {
+          "group": "Shape",
+          "name": "Tess_U",
+          "desc": "Number of tessellated curves in the U direction"
+        },
+        {
+          "group": "Shape",
+          "name": "Tess_W",
+          "desc": "Number of tessellated curves in the W direction"
+        },
+        {
+          "group": "Shape",
+          "name": "Wake",
+          "desc": "Flag that indicates if this WingGeom has wakes attached"
+        },
+        {
+          "group": "Sym",
+          "name": "Sym_Axial_Flag",
+          "desc": "Default Description"
+        },
+        {
+          "group": "EndCap",
+          "name": "CapUMinSweepFlag",
+          "desc": "Flag to stretch end cap length for sweep"
+        },
+        {
+          "group": "EndCap",
+          "name": "CapUMaxSweepFlag",
+          "desc": "Flag to stretch end cap length for sweep"
+        },
+        {
+          "group": "WingGeom",
+          "name": "RelativeDihedralFlag",
+          "desc": "Relative or Absolute Dihedral"
+        },
+        {
+          "group": "WingGeom",
+          "name": "RelativeTwistFlag",
+          "desc": "Relative or Absolute Twist"
+        },
+        {
+          "group": "WingGeom",
+          "name": "RotateAirfoilMatchDideralFlag",
+          "desc": "Rotate all foils perpendicular to dihedral"
+        },
+        {
+          "group": "WingGeom",
+          "name": "TotalSpan",
+          "desc": "Total Planform Span"
+        },
+        {
+          "group": "WingGeom",
+          "name": "TotalProjectedSpan",
+          "desc": "Total Projected Planform Span"
+        },
+        {
+          "group": "WingGeom",
+          "name": "TotalChord",
+          "desc": "Total Planform Chord"
+        },
+        {
+          "group": "WingGeom",
+          "name": "TotalArea",
+          "desc": "Total Planform Area"
+        },
+        {
+          "group": "WingGeom",
+          "name": "LECluster",
+          "desc": "LE Tess Cluster Control"
+        },
+        {
+          "group": "WingGeom",
+          "name": "TECluster",
+          "desc": "TE Tess Cluster Control"
+        },
+        {
+          "group": "XSec",
+          "name": "SectTess_U",
+          "desc": "Number of tessellated curves in the U direction for this section"
+        },
+        {
+          "group": "XSec",
+          "name": "OutLEMode",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "OutTEMode",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "Span",
+          "desc": "Span of Wing Section"
+        },
+        {
+          "group": "XSec",
+          "name": "Root_Chord",
+          "desc": "Root Chord of Wing Section"
+        },
+        {
+          "group": "XSec",
+          "name": "Sweep",
+          "desc": "Sweep of Wing Section"
+        },
+        {
+          "group": "XSec",
+          "name": "Twist",
+          "desc": "Twist of Wing Section"
+        },
+        {
+          "group": "XSec",
+          "name": "Twist_Location",
+          "desc": "Location Along Chord That Airfoil is Rotated"
+        },
+        {
+          "group": "XSec",
+          "name": "Dihedral",
+          "desc": "Dihedral of Wing Section"
+        },
+        {
+          "group": "XSec",
+          "name": "RotateMatchDideralFlag",
+          "desc": "Rotate foil perpendicular to dihedral"
+        },
+        {
+          "group": "XSec",
+          "name": "InCluster",
+          "desc": "Inboard Tess Cluster Control"
+        },
+        {
+          "group": "XSec",
+          "name": "OutCluster",
+          "desc": "Outboard Tess Cluster Control"
+        },
+        {
+          "group": "XSec",
+          "name": "SectTess_U",
+          "desc": "Number of tessellated curves in the U direction for this section"
+        },
+        {
+          "group": "XSec",
+          "name": "InLEMode",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "InTEMode",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "Span",
+          "desc": "Span of Wing Section"
+        },
+        {
+          "group": "XSec",
+          "name": "Tip_Chord",
+          "desc": "Tip Chord of Wing Section"
+        },
+        {
+          "group": "XSec",
+          "name": "Root_Chord",
+          "desc": "Root Chord of Wing Section"
+        },
+        {
+          "group": "XSec",
+          "name": "Sweep",
+          "desc": "Sweep of Wing Section"
+        },
+        {
+          "group": "XSec",
+          "name": "Twist",
+          "desc": "Twist of Wing Section"
+        },
+        {
+          "group": "XSec",
+          "name": "Twist_Location",
+          "desc": "Location Along Chord That Airfoil is Rotated"
+        },
+        {
+          "group": "XSec",
+          "name": "Dihedral",
+          "desc": "Dihedral of Wing Section"
+        },
+        {
+          "group": "XSec",
+          "name": "RotateMatchDideralFlag",
+          "desc": "Rotate foil perpendicular to dihedral"
+        },
+        {
+          "group": "XSec",
+          "name": "InCluster",
+          "desc": "Inboard Tess Cluster Control"
+        },
+        {
+          "group": "XSec",
+          "name": "OutCluster",
+          "desc": "Outboard Tess Cluster Control"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "Theta",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "Scale",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "DeltaX",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "DeltaY",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "ShiftLE",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "Invert",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "ThickChord",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "FitDegree",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "Camber",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "CamberLoc",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "CamberInputFlag",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "Theta",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "Scale",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "DeltaX",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "DeltaY",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "ShiftLE",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "Invert",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "ThickChord",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "FitDegree",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "Camber",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "CamberLoc",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "CamberInputFlag",
+          "desc": "Default Description"
+        }
+      ]
+    },
+    "htail": {
+      "geom": "WING",
+      "interface": [
+        {
+          "key": "span",
+          "status": "已覆盖",
+          "note": ""
+        },
+        {
+          "key": "root_chord",
+          "status": "已覆盖",
+          "note": ""
+        },
+        {
+          "key": "tip_chord",
+          "status": "已覆盖",
+          "note": ""
+        },
+        {
+          "key": "sweep",
+          "status": "已覆盖",
+          "note": ""
+        },
+        {
+          "key": "dihedral",
+          "status": "已覆盖",
+          "note": ""
+        },
+        {
+          "key": "incidence",
+          "status": "已覆盖",
+          "note": ""
+        },
+        {
+          "key": "arm",
+          "status": "已覆盖",
+          "note": ""
+        },
+        {
+          "key": "z_pos",
+          "status": "已覆盖",
+          "note": ""
+        },
+        {
+          "key": "airfoil",
+          "status": "已覆盖",
+          "note": ""
+        },
+        {
+          "key": "spar_segments",
+          "status": "空转",
+          "note": "未接（应接 Shape.Tess_U）"
+        },
+        {
+          "key": "chord_segments",
+          "status": "空转",
+          "note": "未接（应接 Shape.Tess_W）"
+        }
+      ],
+      "available_in_kernel": [
+        {
+          "group": "Shape",
+          "name": "Tess_U",
+          "desc": "Number of tessellated curves in the U direction"
+        },
+        {
+          "group": "Shape",
+          "name": "Tess_W",
+          "desc": "Number of tessellated curves in the W direction"
+        },
+        {
+          "group": "Shape",
+          "name": "Wake",
+          "desc": "Flag that indicates if this WingGeom has wakes attached"
+        },
+        {
+          "group": "Sym",
+          "name": "Sym_Axial_Flag",
+          "desc": "Default Description"
+        },
+        {
+          "group": "EndCap",
+          "name": "CapUMinSweepFlag",
+          "desc": "Flag to stretch end cap length for sweep"
+        },
+        {
+          "group": "EndCap",
+          "name": "CapUMaxSweepFlag",
+          "desc": "Flag to stretch end cap length for sweep"
+        },
+        {
+          "group": "WingGeom",
+          "name": "RelativeDihedralFlag",
+          "desc": "Relative or Absolute Dihedral"
+        },
+        {
+          "group": "WingGeom",
+          "name": "RelativeTwistFlag",
+          "desc": "Relative or Absolute Twist"
+        },
+        {
+          "group": "WingGeom",
+          "name": "RotateAirfoilMatchDideralFlag",
+          "desc": "Rotate all foils perpendicular to dihedral"
+        },
+        {
+          "group": "WingGeom",
+          "name": "TotalSpan",
+          "desc": "Total Planform Span"
+        },
+        {
+          "group": "WingGeom",
+          "name": "TotalProjectedSpan",
+          "desc": "Total Projected Planform Span"
+        },
+        {
+          "group": "WingGeom",
+          "name": "TotalChord",
+          "desc": "Total Planform Chord"
+        },
+        {
+          "group": "WingGeom",
+          "name": "TotalArea",
+          "desc": "Total Planform Area"
+        },
+        {
+          "group": "WingGeom",
+          "name": "LECluster",
+          "desc": "LE Tess Cluster Control"
+        },
+        {
+          "group": "WingGeom",
+          "name": "TECluster",
+          "desc": "TE Tess Cluster Control"
+        },
+        {
+          "group": "XSec",
+          "name": "SectTess_U",
+          "desc": "Number of tessellated curves in the U direction for this section"
+        },
+        {
+          "group": "XSec",
+          "name": "OutLEMode",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "OutTEMode",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "Span",
+          "desc": "Span of Wing Section"
+        },
+        {
+          "group": "XSec",
+          "name": "Root_Chord",
+          "desc": "Root Chord of Wing Section"
+        },
+        {
+          "group": "XSec",
+          "name": "Sweep",
+          "desc": "Sweep of Wing Section"
+        },
+        {
+          "group": "XSec",
+          "name": "Twist",
+          "desc": "Twist of Wing Section"
+        },
+        {
+          "group": "XSec",
+          "name": "Twist_Location",
+          "desc": "Location Along Chord That Airfoil is Rotated"
+        },
+        {
+          "group": "XSec",
+          "name": "Dihedral",
+          "desc": "Dihedral of Wing Section"
+        },
+        {
+          "group": "XSec",
+          "name": "RotateMatchDideralFlag",
+          "desc": "Rotate foil perpendicular to dihedral"
+        },
+        {
+          "group": "XSec",
+          "name": "InCluster",
+          "desc": "Inboard Tess Cluster Control"
+        },
+        {
+          "group": "XSec",
+          "name": "OutCluster",
+          "desc": "Outboard Tess Cluster Control"
+        },
+        {
+          "group": "XSec",
+          "name": "SectTess_U",
+          "desc": "Number of tessellated curves in the U direction for this section"
+        },
+        {
+          "group": "XSec",
+          "name": "InLEMode",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "InTEMode",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "Span",
+          "desc": "Span of Wing Section"
+        },
+        {
+          "group": "XSec",
+          "name": "Tip_Chord",
+          "desc": "Tip Chord of Wing Section"
+        },
+        {
+          "group": "XSec",
+          "name": "Root_Chord",
+          "desc": "Root Chord of Wing Section"
+        },
+        {
+          "group": "XSec",
+          "name": "Sweep",
+          "desc": "Sweep of Wing Section"
+        },
+        {
+          "group": "XSec",
+          "name": "Twist",
+          "desc": "Twist of Wing Section"
+        },
+        {
+          "group": "XSec",
+          "name": "Twist_Location",
+          "desc": "Location Along Chord That Airfoil is Rotated"
+        },
+        {
+          "group": "XSec",
+          "name": "Dihedral",
+          "desc": "Dihedral of Wing Section"
+        },
+        {
+          "group": "XSec",
+          "name": "RotateMatchDideralFlag",
+          "desc": "Rotate foil perpendicular to dihedral"
+        },
+        {
+          "group": "XSec",
+          "name": "InCluster",
+          "desc": "Inboard Tess Cluster Control"
+        },
+        {
+          "group": "XSec",
+          "name": "OutCluster",
+          "desc": "Outboard Tess Cluster Control"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "Theta",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "Scale",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "DeltaX",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "DeltaY",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "ShiftLE",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "Invert",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "ThickChord",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "FitDegree",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "Camber",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "CamberLoc",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "CamberInputFlag",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "Theta",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "Scale",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "DeltaX",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "DeltaY",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "ShiftLE",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "Invert",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "ThickChord",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "FitDegree",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "Camber",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "CamberLoc",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "CamberInputFlag",
+          "desc": "Default Description"
+        }
+      ]
+    },
+    "vtail": {
+      "geom": "WING",
+      "interface": [
+        {
+          "key": "height",
+          "status": "已覆盖",
+          "note": ""
+        },
+        {
+          "key": "root_chord",
+          "status": "已覆盖",
+          "note": ""
+        },
+        {
+          "key": "tip_chord",
+          "status": "已覆盖",
+          "note": ""
+        },
+        {
+          "key": "sweep",
+          "status": "已覆盖",
+          "note": ""
+        },
+        {
+          "key": "arm",
+          "status": "已覆盖",
+          "note": ""
+        },
+        {
+          "key": "z_pos",
+          "status": "已覆盖",
+          "note": ""
+        },
+        {
+          "key": "airfoil",
+          "status": "已覆盖",
+          "note": ""
+        },
+        {
+          "key": "spar_segments",
+          "status": "空转",
+          "note": "未接（应接 Shape.Tess_U）"
+        },
+        {
+          "key": "chord_segments",
+          "status": "空转",
+          "note": "未接（应接 Shape.Tess_W）"
+        }
+      ],
+      "available_in_kernel": [
+        {
+          "group": "Shape",
+          "name": "Tess_U",
+          "desc": "Number of tessellated curves in the U direction"
+        },
+        {
+          "group": "Shape",
+          "name": "Tess_W",
+          "desc": "Number of tessellated curves in the W direction"
+        },
+        {
+          "group": "Shape",
+          "name": "Wake",
+          "desc": "Flag that indicates if this WingGeom has wakes attached"
+        },
+        {
+          "group": "Sym",
+          "name": "Sym_Axial_Flag",
+          "desc": "Default Description"
+        },
+        {
+          "group": "EndCap",
+          "name": "CapUMinSweepFlag",
+          "desc": "Flag to stretch end cap length for sweep"
+        },
+        {
+          "group": "EndCap",
+          "name": "CapUMaxSweepFlag",
+          "desc": "Flag to stretch end cap length for sweep"
+        },
+        {
+          "group": "WingGeom",
+          "name": "RelativeDihedralFlag",
+          "desc": "Relative or Absolute Dihedral"
+        },
+        {
+          "group": "WingGeom",
+          "name": "RelativeTwistFlag",
+          "desc": "Relative or Absolute Twist"
+        },
+        {
+          "group": "WingGeom",
+          "name": "RotateAirfoilMatchDideralFlag",
+          "desc": "Rotate all foils perpendicular to dihedral"
+        },
+        {
+          "group": "WingGeom",
+          "name": "TotalSpan",
+          "desc": "Total Planform Span"
+        },
+        {
+          "group": "WingGeom",
+          "name": "TotalProjectedSpan",
+          "desc": "Total Projected Planform Span"
+        },
+        {
+          "group": "WingGeom",
+          "name": "TotalChord",
+          "desc": "Total Planform Chord"
+        },
+        {
+          "group": "WingGeom",
+          "name": "TotalArea",
+          "desc": "Total Planform Area"
+        },
+        {
+          "group": "WingGeom",
+          "name": "LECluster",
+          "desc": "LE Tess Cluster Control"
+        },
+        {
+          "group": "WingGeom",
+          "name": "TECluster",
+          "desc": "TE Tess Cluster Control"
+        },
+        {
+          "group": "XSec",
+          "name": "SectTess_U",
+          "desc": "Number of tessellated curves in the U direction for this section"
+        },
+        {
+          "group": "XSec",
+          "name": "OutLEMode",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "OutTEMode",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "Span",
+          "desc": "Span of Wing Section"
+        },
+        {
+          "group": "XSec",
+          "name": "Root_Chord",
+          "desc": "Root Chord of Wing Section"
+        },
+        {
+          "group": "XSec",
+          "name": "Sweep",
+          "desc": "Sweep of Wing Section"
+        },
+        {
+          "group": "XSec",
+          "name": "Twist",
+          "desc": "Twist of Wing Section"
+        },
+        {
+          "group": "XSec",
+          "name": "Twist_Location",
+          "desc": "Location Along Chord That Airfoil is Rotated"
+        },
+        {
+          "group": "XSec",
+          "name": "Dihedral",
+          "desc": "Dihedral of Wing Section"
+        },
+        {
+          "group": "XSec",
+          "name": "RotateMatchDideralFlag",
+          "desc": "Rotate foil perpendicular to dihedral"
+        },
+        {
+          "group": "XSec",
+          "name": "InCluster",
+          "desc": "Inboard Tess Cluster Control"
+        },
+        {
+          "group": "XSec",
+          "name": "OutCluster",
+          "desc": "Outboard Tess Cluster Control"
+        },
+        {
+          "group": "XSec",
+          "name": "SectTess_U",
+          "desc": "Number of tessellated curves in the U direction for this section"
+        },
+        {
+          "group": "XSec",
+          "name": "InLEMode",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "InTEMode",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSec",
+          "name": "Span",
+          "desc": "Span of Wing Section"
+        },
+        {
+          "group": "XSec",
+          "name": "Tip_Chord",
+          "desc": "Tip Chord of Wing Section"
+        },
+        {
+          "group": "XSec",
+          "name": "Root_Chord",
+          "desc": "Root Chord of Wing Section"
+        },
+        {
+          "group": "XSec",
+          "name": "Sweep",
+          "desc": "Sweep of Wing Section"
+        },
+        {
+          "group": "XSec",
+          "name": "Twist",
+          "desc": "Twist of Wing Section"
+        },
+        {
+          "group": "XSec",
+          "name": "Twist_Location",
+          "desc": "Location Along Chord That Airfoil is Rotated"
+        },
+        {
+          "group": "XSec",
+          "name": "Dihedral",
+          "desc": "Dihedral of Wing Section"
+        },
+        {
+          "group": "XSec",
+          "name": "RotateMatchDideralFlag",
+          "desc": "Rotate foil perpendicular to dihedral"
+        },
+        {
+          "group": "XSec",
+          "name": "InCluster",
+          "desc": "Inboard Tess Cluster Control"
+        },
+        {
+          "group": "XSec",
+          "name": "OutCluster",
+          "desc": "Outboard Tess Cluster Control"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "Theta",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "Scale",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "DeltaX",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "DeltaY",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "ShiftLE",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "Invert",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "ThickChord",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "FitDegree",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "Camber",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "CamberLoc",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "CamberInputFlag",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "Theta",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "Scale",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "DeltaX",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "DeltaY",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "ShiftLE",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "Invert",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "ThickChord",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "FitDegree",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "Camber",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "CamberLoc",
+          "desc": "Default Description"
+        },
+        {
+          "group": "XSecCurve",
+          "name": "CamberInputFlag",
+          "desc": "Default Description"
+        }
+      ]
+    },
+    "pod": {
+      "geom": "POD",
+      "interface": [
+        {
+          "key": "length",
+          "status": "已覆盖",
+          "note": ""
+        },
+        {
+          "key": "max_diameter",
+          "status": "已覆盖",
+          "note": ""
+        },
+        {
+          "key": "nose_ratio",
+          "status": "已覆盖",
+          "note": "POD 无独立参数（仅 FineRatio）"
+        },
+        {
+          "key": "tail_ratio",
+          "status": "已覆盖",
+          "note": "POD 无独立参数（仅 FineRatio）"
+        },
+        {
+          "key": "x_pos",
+          "status": "已覆盖",
+          "note": ""
+        },
+        {
+          "key": "y_pos",
+          "status": "已覆盖",
+          "note": ""
+        },
+        {
+          "key": "z_pos",
+          "status": "已覆盖",
+          "note": ""
+        },
+        {
+          "key": "mount",
+          "status": "空转",
+          "note": ""
+        }
+      ],
+      "available_in_kernel": [
+        {
+          "group": "Shape",
+          "name": "Tess_U",
+          "desc": "Number of tessellated curves in the U direction"
+        },
+        {
+          "group": "Shape",
+          "name": "Tess_W",
+          "desc": "Number of tessellated curves in the W direction"
+        },
+        {
+          "group": "Shape",
+          "name": "Wake",
+          "desc": "Flag that indicates if this WingGeom has wakes attached"
+        },
+        {
+          "group": "Sym",
+          "name": "Sym_Planar_Flag",
+          "desc": "Default Description"
+        },
+        {
+          "group": "Sym",
+          "name": "Sym_Axial_Flag",
+          "desc": "Default Description"
+        },
+        {
+          "group": "EndCap",
+          "name": "CapUMinOption",
+          "desc": "Type of End Cap on UMin end"
+        },
+        {
+          "group": "EndCap",
+          "name": "CapUMinSweepFlag",
+          "desc": "Flag to stretch end cap length for sweep"
+        },
+        {
+          "group": "EndCap",
+          "name": "CapUMaxOption",
+          "desc": "Type of End Cap on UMax end"
+        },
+        {
+          "group": "EndCap",
+          "name": "CapUMaxSweepFlag",
+          "desc": "Flag to stretch end cap length for sweep"
+        },
+        {
+          "group": "Design",
+          "name": "Length",
+          "desc": "Length of pod"
+        },
+        {
+          "group": "Design",
+          "name": "FineRatio",
+          "desc": "The ratio of the length to diameter"
+        }
+      ]
+    }
+  },
+  "summary": {
+    "fuselage": {
+      "interface_total": 10,
+      "idle": 1,
+      "kernel_available": 189
+    },
+    "main_wing": {
+      "interface_total": 12,
+      "idle": 2,
+      "kernel_available": 62
+    },
+    "htail": {
+      "interface_total": 11,
+      "idle": 2,
+      "kernel_available": 62
+    },
+    "vtail": {
+      "interface_total": 9,
+      "idle": 2,
+      "kernel_available": 62
+    },
+    "pod": {
+      "interface_total": 8,
+      "idle": 1,
+      "kernel_available": 11
+    }
+  }
+}

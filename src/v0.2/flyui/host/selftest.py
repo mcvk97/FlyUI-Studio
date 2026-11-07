@@ -215,7 +215,7 @@ def _dangling_imports():
 
 def _check_domain(rep):
     g = "领域模型"
-    from core.model.case import (CAPACITY, PARAM_SPECS, ROLE_LABELS,
+    from core.model.case import (PARAM_SPECS, ROLE_LABELS,
                                  default_params, template_blank, template_ga)
 
     problems = []
@@ -246,7 +246,7 @@ def _check_domain(rep):
               f"{len(names)} 条")
 
     c = template_ga()
-    counts = {r: c.count_role(r) for r in CAPACITY}
+    counts = {r: c.count_role(r) for r in ROLE_LABELS}
     rep.check(g, "通用飞机模板部件数正确",
               counts["fuselage"] == 1 and counts["main_wing"] == 1
               and counts["htail"] == 1 and counts["vtail"] == 1 and counts["pod"] == 2,
@@ -255,17 +255,15 @@ def _check_domain(rep):
     blank = template_blank()
     rep.check(g, "空白模板无部件", len(blank.components) == 0)
 
-    try:
-        c.add_component("fuselage")
-        rep.check(g, "容量上限生效（机身只允许 1 个）", False, "第二个机身未拦截")
-    except Exception as e:                                   # noqa: BLE001
-        # 数量上限走 E_PARAM_RANGE（"已达首版上限"），机身唯一性走 E_STATE_CONFLICT，
-        # 两条都是合法拦截，此处只要求"拦住 + 话能看懂"
-        code = getattr(e, "code", "")
-        msg = getattr(e, "message", "") or str(e)
-        rep.check(g, "容量上限生效（机身只允许 1 个）",
-                  code in ("E_PARAM_RANGE", "E_STATE_CONFLICT") and "上限" in msg,
-                  f"{code} {msg}"[:40])
+    # 数量不设上限（2026-11-07 取消 FR-MDL-20R 的构型边界）。
+    # 这里从"第二个机身被拦截"反过来验：能加、能复制、命名不重名。
+    # 命名必须唯一，否则树上两个"机身2"分不清谁是谁。
+    c.add_component("fuselage")
+    c.duplicate(c.components[0].id)
+    fus_names = [x.name for x in c.components if x.role == "fuselage"]
+    rep.check(g, "同类部件可多实例且命名不重名",
+              c.count_role("fuselage") == 3 and len(set(fus_names)) == 3,
+              "、".join(fus_names))
 
     try:
         c.set_param(c.components[0].id if c.components else "x", "length", -1)

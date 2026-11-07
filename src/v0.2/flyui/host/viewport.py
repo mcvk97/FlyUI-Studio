@@ -14,12 +14,14 @@ import math
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel, QSizePolicy
 
+from host import theme
+
 # 只 import 用到的 VTK 子模块（体积红线：禁止 import vtkmodules.all）
 from vtkmodules.vtkCommonCore import vtkPoints
 from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkPolyData
 from vtkmodules.vtkRenderingCore import (
     vtkActor, vtkPolyDataMapper, vtkRenderer, vtkRenderWindow, vtkRenderWindowInteractor,
-    vtkProperty,
+    vtkProperty, vtkCellPicker, vtkBillboardTextActor3D,
 )
 from vtkmodules.vtkFiltersCore import (
     vtkFeatureEdges, vtkPolyDataNormals, vtkClipPolyData, vtkCutter,
@@ -31,14 +33,31 @@ from vtkmodules.vtkInteractionStyle import vtkInteractorStyleTrackballCamera
 import vtkmodules.vtkRenderingOpenGL2  # noqa: F401  注册 OpenGL2 渲染后端
 import vtkmodules.vtkRenderingFreeType  # noqa: F401  文字渲染
 
-# 部件配色（按 role），保持整个界面一致
-ROLE_COLORS = {
-    "fuselage": (0.86, 0.88, 0.92),
-    "main_wing": (0.29, 0.56, 0.85),
-    "htail": (0.36, 0.72, 0.66),
-    "vtail": (0.36, 0.72, 0.66),
-    "pod": (0.85, 0.55, 0.30),
+# 部件配色（按 role）。两套：深色主题下飞机比背景亮，浅色主题下必须反过来
+# ——沿用深色主题的浅灰机身，放在近白背景上会整架飞机"消失"。
+PALETTES = {
+    "dark": {
+        "fuselage": (0.86, 0.88, 0.92),
+        "main_wing": (0.29, 0.56, 0.85),
+        "htail": (0.36, 0.72, 0.66),
+        "vtail": (0.36, 0.72, 0.66),
+        "pod": (0.85, 0.55, 0.30),
+    },
+    "light": {
+        "fuselage": (0.56, 0.60, 0.67),
+        "main_wing": (0.16, 0.38, 0.68),
+        "htail": (0.13, 0.50, 0.44),
+        "vtail": (0.13, 0.50, 0.44),
+        "pod": (0.72, 0.42, 0.18),
+    },
 }
+# 问题件的着色：错误红、提示琥珀。深色主题下提亮一档，浅色主题下压深一档，
+# 保证两种底色上都能看清，同时保持"红=错、黄=提醒"这套语义不变。
+ISSUE_COLORS = {
+    "dark": {"error": (0.92, 0.27, 0.25), "warn": (0.88, 0.68, 0.18)},
+    "light": {"error": (0.86, 0.16, 0.15), "warn": (0.78, 0.52, 0.02)},
+}
+ROLE_COLORS = PALETTES["dark"]          # 兼容旧引用
 
 VIEW_PRESETS = {
     "iso": ((1.0, -1.0, 0.55), (0, 0, 1)),
@@ -59,11 +78,17 @@ class MeshViewport(QWidget):
 
     ready = Signal()
     failed = Signal(str)
+    # 拖动高亮的截面对话框结束后发出：(部件名, 截面序号 0 起, 新位置占比)
+    sectionDragged = Signal(str, int, float)
+    # 在视口里点中某个部件（空白处点击发空串，用来取消选中）
+    partPicked = Signal(str)
 
     def __init__(self, parent=None, enable=True):
         super().__init__(parent)
         self.setMinimumSize(320, 240)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        # 自定义 QWidget 子类默认不画 QSS 背衬，视口四周会露出父级底色
+        self.setAttribute(Qt.WA_StyledBackground, True)
         self._actors = {}          # comp_index -> actor
         self._labels = {}          # comp_index -> text actor
         self._groups = []          # 元数据
@@ -75,6 +100,23 @@ class MeshViewport(QWidget):
         self._clip_frac = None     # 当前剖切位置；None=未剖切
         self._highlight_name = None
         self._issue_names = set()  # 越界/穿模命中的部件名
+        # 单件预览时"未选中就压暗"没有意义：只有一个件，它就是主角。
+        # 压暗会让浅色机身在深色底上变成一团灰，看不出曲面。
+        self._single_part = False
+        # 截面高亮（2026-11-07）：在机身某个截面的位置画一圈轮廓线，
+        # 选中截面时显示，拖动它可改该截面的位置占比
+        self._section_actor = None
+        self._section_world = []      # 轮廓的世界坐标点
+        self._section_meta = None     # {name, index, length, limits}
+        self._section_from_mesh = False   # 当前截面轮廓是否来自真实网格切片
+        self._drag = None             # 拖动中的状态
+        # 显示模式（2026-11-07）：实体/线框、部件边界线、部件名称标注。
+        # 三者互相独立：线框模式下不再叠边界线（会糊成一片）。
+        self._display_mode = "surface"
+        self._edges_on = False
+        self._labels_on = False
+        self._label_actors = {}
+        self._theme = theme.current_name()
         self._build_ui()
 
     # ---------- 初始化 ----------
@@ -85,9 +127,10 @@ class MeshViewport(QWidget):
         if not self._enabled:
             lb = QLabel("3D 视图已禁用（--no-3d）")
             lb.setAlignment(Qt.AlignCenter)
-            lb.setStyleSheet("color:#8b93a1;background:#12161d;border-radius:6px")
             lay.addWidget(lb)
+            self._off_label = lb
             (self._renderer, self._render_window) = (None, None)
+            self._style_off_label()
             return
 
         from vtkmodules.qt.QVTKRenderWindowInteractor import QVTKRenderWindowInteractor
@@ -95,19 +138,49 @@ class MeshViewport(QWidget):
         lay.addWidget(self._interactor)
         self._render_window = self._interactor.GetRenderWindow()
         self._renderer = vtkRenderer()
-        self._renderer.SetBackground(0.070, 0.086, 0.114)
-        self._renderer.SetBackground2(0.16, 0.19, 0.25)
+        b1, b2 = theme.VIEW_BG, theme.VIEW_BG2
+        self._renderer.SetBackground(*b1)
+        self._renderer.SetBackground2(*b2)
         self._renderer.GradientBackgroundOn()
         self._render_window.AddRenderer(self._renderer)
-        style = vtkInteractorStyleTrackballCamera()
+        # 自定义交互样式：按下时若命中高亮的截面环，就走"拖动截面"而不是转相机
+        style = _SectionDragStyle(self)
         self._interactor.SetInteractorStyle(style)
         self._placeholder = QLabel(self)
         self._placeholder.setText("尚无几何 —— 点“重建模型”生成预览")
         self._placeholder.setAlignment(Qt.AlignCenter)
         self._placeholder.setStyleSheet(
-            "color:#8b95a1;font-size:14px;background:transparent;")
+            f"color:{theme.VIEW_EMPTY};font-size:{theme.FONT_SIZES['BODY']}px;background:transparent;")
         self._placeholder.setGeometry(0, 0, 400, 30)
         self._placeholder.hide()
+
+    # ---------- 主题 ----------
+
+    def _style_off_label(self):
+        lb = getattr(self, "_off_label", None)
+        if lb is not None:
+            lb.setStyleSheet(
+                f"color:{theme.TEXT_DIM};background:{theme.BG2};border-radius:6px")
+
+    def set_theme(self, name):
+        """切换视口配色：背景渐变 + 部件色 + 地面网格。"""
+        self._theme = name if name in PALETTES else "dark"
+        self._style_off_label()
+        if not self._enabled or self._renderer is None:
+            return
+        self._renderer.SetBackground(*theme.VIEW_BG)
+        self._renderer.SetBackground2(*theme.VIEW_BG2)
+        if hasattr(self, "_placeholder"):
+            self._placeholder.setStyleSheet(
+                f"color:{theme.VIEW_EMPTY};font-size:{theme.FONT_SIZES['BODY']}px;background:transparent;")
+        if hasattr(self, "_grid"):
+            self._grid.GetProperty().SetColor(*theme.GRID)
+        self._apply_colors()
+        # 名称标注的颜色是写死在标签上的，切主题必须重画，否则深色底上的浅字
+        # 到了浅色主题会变成"白底白字"
+        if self._labels_on:
+            self._rebuild_labels()
+        self.render()
 
     def start(self):
         if self._enabled and self._render_window is not None:
@@ -118,25 +191,42 @@ class MeshViewport(QWidget):
 
     # ---------- 数据 ----------
 
-    def load_obj(self, path, groups=None, only=None, keep_view=False):
+    def load_obj(self, path, groups=None, only=None, keep_view=False, data=None):
         """从 OBJ 重建场景。
 
         groups 为 [{group,name,role}]，来自构建结果的部件元数据；
         only 限定只加载哪些 group（部件单独预览用），None=全部；
         keep_view=True 时保留当前相机（参数微调后重载不至于跳回默认视角）。
+        data 可直接传入已解析好的 OBJ 数据（{group: (points, tris)}），
+        用于主视口与预览带共享同一次解析结果。
+
+        **双缓冲**：新 actor 先在旁路建好，全部就绪后才替换旧 actor。
+        旧写法是 `clear()` 先把场景清空再逐个 AddActor——中间那一帧
+        场景里一个 actor 都没有，屏幕上出现整帧空白，用户看到的就是
+        "改一下参数画面就闪一下"。现在旧场景一直留到新场景准备完毕，
+        切换是原子的，看不到空白帧。
         """
-        if not self._enabled or path is None or not os.path.exists(path):
+        if not self._enabled or (path is None and data is None):
             return False
-        try:
-            data = _read_obj(path)
-        except OSError as e:
-            self.failed.emit(f"读取网格失败：{e}")
-            return False
+        if data is None:
+            if path is None or not os.path.exists(path):
+                return False
+            try:
+                data = read_obj_cached(path)
+            except OSError as e:
+                self.failed.emit(f"读取网格失败：{e}")
+                return False
 
         meta = {g["group"]: g for g in (groups or [])}
-        self._last_obj, self._last_groups = path, list(groups or [])
+        if path is not None:
+            self._last_obj, self._last_groups = path, list(groups or [])
         self._only = set(only) if only else None
-        self.clear()
+
+        # ---- 旁路构建：新 actor 先做好，暂时不加入渲染器 ----
+        # 初始色必须取**当前主题**的调色板：这里以前固定用深色主题那套，
+        # 浅色主题下首帧会先闪一下深色部件色，随后 _apply_colors() 才纠正。
+        pal = PALETTES.get(self._theme, PALETTES["dark"])
+        pending = []
         loaded = 0
         for gname, (points, tris) in data.items():
             if self._only is not None and gname not in self._only:
@@ -145,15 +235,41 @@ class MeshViewport(QWidget):
                 continue
             info = meta.get(gname, {})
             role = info.get("role", "")
-            actor = self._make_actor(points, tris, ROLE_COLORS.get(role, (0.7, 0.7, 0.7)))
+            actor = self._make_actor(points, tris, pal.get(role, (0.7, 0.7, 0.7)))
             actor._flyui_role = role
             actor._flyui_name = info.get("name", gname)
-            self._renderer.AddActor(actor)
-            self._actors[gname] = actor
-            self._groups.append(info)
+            pending.append((gname, actor, info))
             loaded += 1
 
-        self._placeholder.setVisible(loaded == 0)
+        if loaded == 0:
+            # 真的没有几何可显示时才清空（老场景留着比空场景更可信）
+            self.clear()
+            self._placeholder.setVisible(True)
+            self.render()
+            return False
+
+        # ---- 原子切换：旧场景此刻才退出 ----
+        old_actors = list(self._actors.values())
+        for actor in old_actors:
+            self._renderer.RemoveActor(actor)
+            edges = getattr(actor, "_flyui_edges", None)
+            if edges is not None:
+                self._renderer.RemoveActor(edges)
+        self._actors.clear()
+        self._groups = []
+        for gname, actor, info in pending:
+            self._renderer.AddActor(actor)
+            # 边界线是独立 actor（特征边），跟主体一起进出场景，
+            # 这样显隐、剖切、选中态都不会出现"只有面没有线"的半截状态
+            edges = getattr(actor, "_flyui_edges", None)
+            if edges is not None:
+                edges.PickableOff()
+                self._renderer.AddActor(edges)
+            self._actors[gname] = actor
+            self._groups.append(info)
+            self._apply_display(actor)
+
+        self._placeholder.setVisible(False)
         if not keep_view:
             self._fit()
         else:
@@ -161,6 +277,9 @@ class MeshViewport(QWidget):
         # 重建几何换了新 actor：选中态与问题标红要重新贴上去，
         # 否则改一次参数、红色提示就没了（看起来像"问题被修好了"）。
         self._apply_colors()
+        # 名称标注绑在 actor 上：几何换了必须重建，不然标签停在旧位置
+        if self._labels_on:
+            self._rebuild_labels()
         # 重建几何会换成未剖切的新 actor：剖切状态要保持住，
         # 否则改一次参数剖切就悄悄失效了。
         if self._clip_frac is not None and loaded:
@@ -237,6 +356,103 @@ class MeshViewport(QWidget):
         actor._flyui_edges = ea
         return actor
 
+    # ---------- 显示模式 / 边界线 / 名称标注（2026-11-07） ----------
+
+    def set_display_mode(self, mode):
+        """surface=实体曲面，wireframe=线框。只改显示，不动几何。"""
+        self._display_mode = "wireframe" if mode == "wireframe" else "surface"
+        for actor in self._actors.values():
+            self._apply_display(actor)
+        self.render()
+
+    def display_mode(self):
+        return self._display_mode
+
+    def set_edges_visible(self, on):
+        """部件边界线（特征边）。与实体/线框正交，但线框模式下自动不叠。"""
+        self._edges_on = bool(on)
+        for actor in self._actors.values():
+            self._apply_display(actor)
+        self.render()
+
+    def _apply_display(self, actor):
+        prop = actor.GetProperty()
+        if self._display_mode == "wireframe":
+            prop.SetRepresentationToWireframe()
+            prop.SetLineWidth(1.0)
+        else:
+            prop.SetRepresentationToSurface()
+        edges = getattr(actor, "_flyui_edges", None)
+        if edges is not None:
+            # 线框模式整片都是边线，再叠特征边会糊成一坨黑
+            show = self._edges_on and self._display_mode == "surface"
+            edges.SetVisibility(1 if show else 0)
+
+    def set_labels_visible(self, on):
+        """部件名称标注（3D 广告牌文字，始终朝向相机）。"""
+        self._labels_on = bool(on)
+        self._rebuild_labels()
+
+    def _rebuild_labels(self):
+        for a in self._label_actors.values():
+            try:
+                self._renderer.RemoveActor(a)
+            except Exception:            # noqa: BLE001  移除失败不该拖垮视图
+                pass
+        self._label_actors = {}
+        if not self._labels_on or self._renderer is None:
+            self.render()
+            return
+        dark = self._theme == "dark"
+        color = (0.93, 0.94, 0.96) if dark else (0.10, 0.12, 0.16)
+        for gname, actor in self._actors.items():
+            name = getattr(actor, "_flyui_name", "")
+            if not name:
+                continue
+            b = actor.GetBounds()        # xmin,xmax,ymin,ymax,zmin,zmax
+            ta = vtkBillboardTextActor3D()
+            ta.SetInput(name)
+            # 放在包围盒顶部中心，再往上抬一点，免得压在几何上
+            ta.SetPosition((b[0] + b[1]) / 2.0, (b[2] + b[3]) / 2.0,
+                           b[5] + 0.04 * max(1e-6, b[5] - b[4]))
+            tp = ta.GetTextProperty()
+            tp.SetFontSize(13)
+            tp.SetColor(*color)
+            tp.SetBold(True)
+            try:
+                tp.SetBackgroundColor(*((0, 0, 0) if dark else (1, 1, 1)))
+                tp.SetBackgroundOpacity(0.35)
+                tp.SetFrame(True)
+                tp.SetFrameColor(*((0, 0, 0) if dark else (0.75, 0.78, 0.82)))
+            except Exception:            # noqa: BLE001  低版本 VTK 没有背景属性
+                pass
+            ta.SetPickable(0)
+            self._renderer.AddActor(ta)
+            self._label_actors[gname] = ta
+        self.render()
+
+    def _pick_at(self, pos):
+        """在视口坐标处拾取部件，发出 partPicked。
+
+        用 vtkCellPicker 而不是 vtkPropPicker：后者按包围盒判定，
+        两块几何靠得近时会选中背景里那一件，用户会觉得"点这个选到那个"。
+        """
+        if not self._enabled or self._renderer is None:
+            return
+        picker = vtkCellPicker()
+        picker.SetTolerance(0.005)
+        try:
+            picker.Pick(pos[0], pos[1], 0, self._renderer)
+            actor = picker.GetActor()
+        except Exception:                # noqa: BLE001
+            return
+        name = getattr(actor, "_flyui_name", "") if actor is not None else ""
+        if actor is None:
+            self.partPicked.emit("")     # 点空白 = 取消选中
+            return
+        if name:
+            self.partPicked.emit(name)
+
     # ---------- 显示状态 ----------
 
     def set_parts_visible(self, visible_map):
@@ -263,35 +479,67 @@ class MeshViewport(QWidget):
         self._apply_colors()
 
     def set_issue_parts(self, names):
-        """越界/穿模粗判命中的部件染红（M2-06）。
+        """越界/穿模命中的部件着色（M2-06）。
 
-        红色只在这里用：它是"这有问题"的唯一视觉语言，
-        选中态继续用提亮，两者同时命中时红色提亮，不冲突。
+        入参可以是 set（只标红）或 {name: "error"|"warn"}。
+        后者才是现在用的：错误红、提示琥珀。以前一律染红，导致"尾翼力臂偏大"
+        这种模板自带的提示和"两个件真的插在一起"看起来一样严重。
         """
-        self._issue_names = set(names or ())
+        if isinstance(names, dict):
+            self._issue_names = dict(names)
+        else:
+            self._issue_names = {n: "error" for n in (names or ())}
         self._apply_colors()
 
     def _apply_colors(self):
+        pal = PALETTES.get(self._theme, PALETTES["dark"])
+        ic = ISSUE_COLORS.get(self._theme, ISSUE_COLORS["dark"])
+        dark = self._theme == "dark"
+        # 边界线颜色跟主题走：深色主题下部件本身是浅色，边线要更深才看得见；
+        # 浅色主题下部件是深色，边线反而要比部件更深一档才有对比。
+        edge_color = (0.08, 0.09, 0.11) if dark else (0.20, 0.22, 0.26)
         for gname, actor in self._actors.items():
             name = getattr(actor, "_flyui_name", "")
-            base = ROLE_COLORS.get(getattr(actor, "_flyui_role", ""), (0.7, 0.7, 0.7))
+            base = pal.get(getattr(actor, "_flyui_role", ""), (0.7, 0.7, 0.7))
             prop = actor.GetProperty()
+            edges = getattr(actor, "_flyui_edges", None)
+            if edges is not None:
+                edges.GetProperty().SetColor(*edge_color)
             if name and name in self._issue_names:
-                c = (0.92, 0.27, 0.25)
+                sev = self._issue_names.get(name) or "error"
+                c = ic.get(sev, ic["error"])
                 if name == self._highlight_name:
-                    c = tuple(v + (1.0 - v) * 0.35 for v in c)
+                    c = tuple(v + (1.0 - v) * 0.35 for v in c) if dark else \
+                        tuple(v * 0.85 for v in c)
                 prop.SetColor(*c)
                 prop.SetAmbient(0.40 if name == self._highlight_name else 0.28)
                 prop.SetDiffuse(0.85)
             elif name == self._highlight_name:
-                # 朝白色插值 45%，保留原色相
-                prop.SetColor(*[c + (1.0 - c) * 0.45 for c in base])
-                prop.SetAmbient(0.42)
+                if dark:
+                    # 朝白色插值 45%，保留原色相
+                    prop.SetColor(*[c + (1.0 - c) * 0.45 for c in base])
+                    prop.SetAmbient(0.42)
+                else:
+                    # 浅色底上再提亮就跟背景糊在一起了，改成压深一档
+                    prop.SetColor(*[c * 0.88 for c in base])
+                    prop.SetAmbient(0.34)
                 prop.SetDiffuse(0.85)
             else:
-                prop.SetColor(*[c * 0.62 for c in base])
-                prop.SetAmbient(0.18)
-                prop.SetDiffuse(0.65)
+                if self._single_part:
+                    prop.SetColor(*base)
+                    prop.SetAmbient(0.32)
+                    prop.SetDiffuse(0.90)
+                elif dark:
+                    # 0.62 压得太狠：深蓝主翼会糊成一团近黑，后掠角都看不清。
+                    # 0.72 仍能区分"选中 / 未选中"，但翼面细节保得住。
+                    prop.SetColor(*[c * 0.72 for c in base])
+                    prop.SetAmbient(0.18)
+                    prop.SetDiffuse(0.65)
+                else:
+                    # 浅色主题不做淡化：淡化后机身与白底几乎同色
+                    prop.SetColor(*base)
+                    prop.SetAmbient(0.26)
+                    prop.SetDiffuse(0.72)
         self.render()
 
     def set_clip(self, frac):
@@ -411,7 +659,10 @@ class MeshViewport(QWidget):
     def scene_bounds(self):
         """所有可见 actor 的合并包围盒 (xmin,xmax,ymin,ymax,zmin,zmax)。"""
         bs = [a.GetBounds() for a in self._actors.values()]
-        bs = [b for b in bs if b and b[1] > b[0] or (b and b[3] > b[2])]
+        # 剔除退化包围盒（三个方向都为 0）。原来的条件是
+        # `b[1]>b[0] or b[3]>b[2]`，运算符优先级让"只有 Z 方向有厚度"
+        # 的件（薄板、单面片）被误删，取景时按不完整包围盒算距离。
+        bs = [b for b in bs if b and (b[1] > b[0] or b[3] > b[2] or b[5] > b[4])]
         if not bs:
             return None
         return (min(b[0] for b in bs), max(b[1] for b in bs),
@@ -504,6 +755,218 @@ class MeshViewport(QWidget):
         cam.SetPosition(c[0] + n[0] * dist, c[1] + n[1] * dist, c[2] + n[2] * dist)
         self._renderer.ResetCameraClippingRange()
 
+    # ---------- 截面高亮与拖动（2026-11-07） ----------
+
+    def show_section(self, name, index, length, params, limits=None):
+        """在机身第 index 个截面（0 起）处画一圈高亮轮廓。
+
+        **优先用真实网格切一刀**（2026-11-07 改）：视口里的机身就是 OpenVSP
+        导出的那几百个三角面，切出来的轮廓与建模结果一致——圆角矩形、超椭圆、
+        逐截面混合形状都不会画错。只有拿不到网格时（该部件没加载）才退回
+        "按参数画轮廓"的兜底，并在提示里如实说明是示意。
+        limits=(xmin, xmax) 限定拖动范围，避免截面越过相邻截面。
+        """
+        if not self._enabled or self._renderer is None:
+            return
+        i = int(index) + 1                     # 参数键从 1 起
+        def g(k, d=None):
+            v = params.get("sec%d_%s" % (i, k))
+            return d if v is None else v
+        xloc = float(g("xloc", 0.0) or 0.0)
+        x = xloc * float(length)
+        zoff = float(g("zoff", 0.0) or 0.0)
+        shape = params.get("sec%d_shape" % i) or "椭圆"
+        cut = self._section_cut(name, x)
+        if cut is not None:
+            self._draw_section_cut(cut)
+            self._section_from_mesh = True
+        else:
+            pts = self._section_outline(shape, g, x, zoff)
+            self._draw_section(pts)
+            self._section_from_mesh = False
+        self._section_meta = {"name": name, "index": int(index),
+                              "length": float(length), "limits": limits,
+                              "from_mesh": self._section_from_mesh}
+        self.render()
+
+    def _section_cut(self, name, x):
+        """在 x 处切目标部件的真实网格，返回切割结果（线段 polydata）。"""
+        actor = None
+        for a in self._actors.values():
+            if getattr(a, "_flyui_name", "") == name:
+                actor = a
+                break
+        if actor is None:
+            return None
+        src = getattr(actor, "_flyui_src", None)
+        if src is None or src.GetNumberOfPoints() == 0:
+            return None
+        plane = vtkPlane()
+        plane.SetOrigin(float(x), 0.0, 0.0)
+        plane.SetNormal(1.0, 0.0, 0.0)
+        cutter = vtkCutter()
+        cutter.SetInputData(src)
+        cutter.SetCutFunction(plane)
+        cutter.Update()
+        out = cutter.GetOutput()
+        if out is None or out.GetNumberOfPoints() < 3:
+            return None
+        return out
+
+    def _draw_section_cut(self, poly):
+        """把切割结果画成高亮轮廓（直接用线段，不必重新排序成闭环）。"""
+        self._remove_section_actor()
+        mapper = vtkPolyDataMapper()
+        mapper.SetInputData(poly)
+        mapper.ScalarVisibilityOff()
+        actor = vtkActor()
+        actor.SetMapper(mapper)
+        actor.PickableOff()
+        prop = actor.GetProperty()
+        prop.SetColor(0.98, 0.62, 0.12)
+        prop.SetLineWidth(2.5)
+        prop.SetLighting(False)
+        self._renderer.AddActor(actor)
+        self._section_actor = actor
+        pts = poly.GetPoints()
+        self._section_world = [tuple(pts.GetPoint(i))
+                               for i in range(pts.GetNumberOfPoints())]
+
+    def _remove_section_actor(self):
+        if self._section_actor is not None:
+            self._renderer.RemoveActor(self._section_actor)
+        self._section_actor = None
+
+    def _section_outline(self, shape, g, x, zoff, segments=72):
+        """按形状生成轮廓点（X 固定，点在 Y-Z 平面内）。"""
+        d = float(g("diameter", 0.0) or 0.0)
+        w = float(g("width", d or 1.0) or 1.0)
+        h = float(g("height", d or 1.0) or 1.0)
+        if shape == "点":
+            r = 0.06
+            return [(x, -r, zoff - r), (x, r, zoff + r),
+                    (x, r, zoff - r), (x, -r, zoff + r)]
+        if shape == "圆角矩形":
+            r = min(float(g("corner_radius", 0.0) or 0.0), min(w, h) / 2.0)
+            hw, hh = w / 2.0, h / 2.0
+            pts = []
+            for cx, cz, a0 in ((hw - r, hh - r, 0.0),
+                               (-(hw - r), hh - r, math.pi / 2),
+                               (-(hw - r), -(hh - r), math.pi),
+                               (hw - r, -(hh - r), 1.5 * math.pi)):
+                for k in range(7):
+                    a = a0 + (math.pi / 2) * k / 6.0
+                    pts.append((x, cx + r * math.cos(a),
+                                cz + r * math.sin(a) + zoff))
+            return pts
+        # 圆 / 椭圆 / 超椭圆：用超椭圆公式，指数 2 就是椭圆
+        if shape == "圆":
+            w = h = d or min(w, h)
+            m = n = 2.0
+        else:
+            m = float(g("m_exp", 2.0) or 2.0)
+            n = float(g("n_exp", 2.0) or 2.0)
+        pts = []
+        for k in range(segments + 1):
+            t = 2.0 * math.pi * k / segments
+            c, s_ = math.cos(t), math.sin(t)
+            y = (w / 2.0) * math.copysign(abs(c) ** (2.0 / n), c)
+            z = (h / 2.0) * math.copysign(abs(s_) ** (2.0 / m), s_)
+            pts.append((x, y, z + zoff))
+        return pts
+
+    def _draw_section(self, pts):
+        if self._section_actor is not None:
+            self._renderer.RemoveActor(self._section_actor)
+            self._section_actor = None
+        self._section_world = list(pts or [])
+        if not pts:
+            return
+        vp = vtkPoints()
+        for p in pts:
+            vp.InsertNextPoint(*p)
+        ca = vtkCellArray()
+        ca.InsertNextCell(len(pts))
+        for i in range(len(pts)):
+            ca.InsertCellPoint(i)
+        poly = vtkPolyData()
+        poly.SetPoints(vp)
+        poly.SetLines(ca)
+        mapper = vtkPolyDataMapper()
+        mapper.SetInputData(poly)
+        mapper.ScalarVisibilityOff()
+        actor = vtkActor()
+        actor.SetMapper(mapper)
+        prop = actor.GetProperty()
+        # 琥珀色：深底亮、浅底也认得出；不与"选中高亮（提亮）"和"错误红"撞色
+        prop.SetColor(0.98, 0.62, 0.12)
+        prop.SetLineWidth(2.5)
+        prop.SetLighting(False)
+        actor.PickableOff()
+        self._renderer.AddActor(actor)
+        self._section_actor = actor
+
+    def clear_section(self):
+        if self._section_actor is not None and self._renderer is not None:
+            self._renderer.RemoveActor(self._section_actor)
+        self._section_actor = None
+        self._section_world = []
+        self._section_meta = None
+        self._drag = None
+        self.render()
+
+    def _proj(self, p):
+        """世界坐标 → 屏幕像素（y 轴与鼠标事件同向，从下往上）。"""
+        from vtkmodules.vtkRenderingCore import vtkCoordinate
+        c = vtkCoordinate()
+        c.SetCoordinateSystemToWorld()
+        c.SetValue(*p)
+        return c.GetComputedDisplayValue(self._renderer)
+
+    def _section_press(self):
+        """按下时若光标贴着截面环，则进入拖动（返回 True 表示已接管）。"""
+        if not self._section_world or self._interactor is None:
+            return False
+        pos = self._interactor.GetEventPosition()
+        best = 1e9
+        for p in self._section_world[::3]:
+            d = self._proj(p)
+            best = min(best, ((d[0] - pos[0]) ** 2 + (d[1] - pos[1]) ** 2) ** 0.5)
+        if best > 14.0:                     # 14 px 以内才算抓到
+            return False
+        x = self._section_world[0][0]
+        p0 = self._proj((x, 0.0, 0.0))
+        p1 = self._proj((x + 1.0, 0.0, 0.0))
+        per_m = (p1[0] - p0[0]) or 1.0      # 每米对应多少像素（含方向）
+        self._drag = {"px": pos[0], "x": x, "per_m": per_m}
+        return True
+
+    def _section_move(self):
+        if not self._drag:
+            return False
+        pos = self._interactor.GetEventPosition()
+        dx = pos[0] - self._drag["px"]
+        nx = self._drag["x"] + dx / self._drag["per_m"]
+        lim = (self._section_meta or {}).get("limits")
+        if lim:
+            nx = max(lim[0], min(lim[1], nx))
+        shift = nx - self._section_world[0][0]
+        self._draw_section([(p[0] + shift, p[1], p[2]) for p in self._section_world])
+        self.render()
+        return True
+
+    def _section_release(self):
+        if not self._drag:
+            return False
+        self._drag = None
+        meta = self._section_meta or {}
+        length = meta.get("length") or 0.0
+        if length > 1e-9 and meta.get("name") and self._section_world:
+            # 松手才提交：拖动过程中不重建（一次重建约 0.7 s，拖不动）
+            self.sectionDragged.emit(meta["name"], int(meta["index"]),
+                                     self._section_world[0][0] / length)
+        return True
+
     def set_grid(self, on):
         if not self._enabled:
             return
@@ -572,6 +1035,15 @@ class MeshViewport(QWidget):
             return
         for actor in list(self._actors.values()):
             self._renderer.RemoveActor(actor)
+            edges = getattr(actor, "_flyui_edges", None)
+            if edges is not None:
+                self._renderer.RemoveActor(edges)
+        for a in list(self._label_actors.values()):
+            try:
+                self._renderer.RemoveActor(a)
+            except Exception:            # noqa: BLE001
+                pass
+        self._label_actors = {}
         self._actors.clear()
         self._groups.clear()
         if hasattr(self, "_placeholder"):
@@ -597,6 +1069,52 @@ class MeshViewport(QWidget):
             return False
 
 
+class _SectionDragStyle(vtkInteractorStyleTrackballCamera):
+    """命中截面环时拖动截面，否则保持默认的相机操作。
+
+    用子类覆盖 OnLeftButtonDown/Move/Up 而不是加 observer：
+    vtkInteractorStyle 是在 ProcessEvents 里回调这些虚函数的，
+    Python 子类覆盖后能直接拦住"按下就开始转相机"的默认行为。
+    """
+
+    def __init__(self, host):
+        self._host = host
+        # 单击拾取：按下记位置，抬起时若没移动过（且不在拖截面）就当作点选。
+        # 阈值 4 px：手抖 1~2 px 仍算点击，转视角的拖动一定超过这个量。
+        self._press = None
+        self._moved = False
+        super().__init__()
+
+    def OnLeftButtonDown(self):
+        iren = self.GetInteractor()
+        self._press = tuple(iren.GetEventPosition()) if iren is not None else None
+        self._moved = False
+        if self._host._section_press():
+            return
+        super().OnLeftButtonDown()
+
+    def OnMouseMove(self):
+        if self._host._section_move():
+            return
+        if self._press is not None:
+            iren = self.GetInteractor()
+            if iren is not None:
+                x, y = iren.GetEventPosition()
+                if abs(x - self._press[0]) + abs(y - self._press[1]) > 4:
+                    self._moved = True
+        super().OnMouseMove()
+
+    def OnLeftButtonUp(self):
+        if self._host._section_release():
+            self._press = None
+            return
+        super().OnLeftButtonUp()
+        click = (self._press is not None and not self._moved)
+        pos, self._press = self._press, None
+        if click and pos is not None:
+            self._host._pick_at(pos)
+
+
 def _norm(v):
     n = sum(c * c for c in v) ** 0.5 or 1.0
     return (v[0] / n, v[1] / n, v[2] / n)
@@ -620,7 +1138,7 @@ def _make_grid_actor():
     m = vtkPolyDataMapper()
     m.SetInputConnection(plane.GetOutputPort())
     p = vtkProperty()
-    p.SetColor(0.22, 0.26, 0.32)
+    p.SetColor(*getattr(theme, "GRID", (0.22, 0.26, 0.32)))
     p.SetRepresentationToWireframe()
     p.SetLineWidth(0.5)
     a = vtkActor()
@@ -658,4 +1176,30 @@ def _read_obj(path):
                 for k in range(1, len(idx) - 1):
                     out[cur][1].extend((idx[0], idx[k], idx[k + 1]))
     return {k: v for k, v in out.items()}
+
+
+# OBJ 解析缓存。主视口与预览带读的是同一个文件，解析一次即可：
+# 5 万面的 OBJ 解析要几十毫秒，两个视口各解析一次就是白花的开销，
+# 改一个参数重建一次，这个开销乘以防抖次数后就是"卡"的主要来源。
+# 缓存以 (路径, mtime, size) 为键：文件换了立刻失效，不会读到旧数据。
+_OBJ_CACHE = {}
+_OBJ_CACHE_MAX = 4          # 只留最近几份，避免长时间运行后内存膨胀
+
+
+def read_obj_cached(path):
+    """带缓存的 OBJ 读取。文件变了（mtime/size 不同）自动重新解析。"""
+    try:
+        st = os.stat(path)
+        key = (os.path.abspath(path), st.st_mtime, st.st_size)
+    except OSError:
+        return _read_obj(path)
+    hit = _OBJ_CACHE.get(key)
+    if hit is not None:
+        return hit
+    data = _read_obj(path)
+    if len(_OBJ_CACHE) >= _OBJ_CACHE_MAX:
+        # 丢弃最旧的一条（dict 保序）
+        _OBJ_CACHE.pop(next(iter(_OBJ_CACHE)))
+    _OBJ_CACHE[key] = data
+    return data
 

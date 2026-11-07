@@ -1,100 +1,327 @@
-"""主题与通用控件。中文界面、深色工业风、高 DPI 友好。"""
+"""主题与通用控件。中文界面、深色/浅色双主题、高 DPI 友好。
+
+主题做成"令牌表 + 动态取值"，不是两套写死的 QSS：
+
+- 颜色全部收进 `_THEMES`，模块级用 PEP 562 的 `__getattr__` 转发，
+  所以 `theme.LINE` 永远返回**当前**主题的值，不需要重启程序；
+- 全局 QSS 由 `build_qss()` 生成，切换时整份替换（Qt 自带重绘）；
+- 内联样式（`setStyleSheet` 写在控件上的那些）QSS 覆盖不到，各面板
+  自己实现 `apply_theme()`，由 `on_theme_changed` 回调统一触发。
+
+为什么不用 `from host.theme import LINE`：那是导入时快照，切主题后
+不会变。新代码一律 `from host import theme` 再 `theme.LINE`。
+"""
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QSize
+from PySide6.QtCore import Qt, QSize, QSettings
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel,
                                QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
-ACCENT = "#4c8dff"
-ACCENT_SOFT = "#1f3352"
-BG0 = "#0e1218"
-BG1 = "#151a22"
-BG2 = "#1c222c"
-LINE = "#2a323e"
-TEXT = "#dbe2ea"
-TEXT_DIM = "#8b95a3"
-OK = "#3fb950"
-WARN = "#d29922"
-ERR = "#f85149"
+# ---------------------------------------------------------------- 令牌表
 
-QSS = f"""
-* {{ font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "PingFang SC", sans-serif; }}
-QMainWindow, QWidget {{ background: {BG0}; color: {TEXT}; }}
+DARK = {
+    "name": "dark", "label": "深色",
+    "ACCENT": "#4c8dff", "ACCENT_SOFT": "#1f3352", "ACCENT_HOVER": "#5c99ff",
+    "ACCENT_TEXT": "#dce6f5", "ACCENT_LINE": "#2f4a72",
+    "BG0": "#0e1218", "BG1": "#151a22", "BG2": "#1c222c", "BG3": "#232a34",
+    "BG_ALT": "#171d25", "BG_HOVER": "#22364f",
+    "LINE": "#2a323e", "LINE_SOFT": "#232a34",
+    "TEXT": "#dbe2ea", "TEXT_DIM": "#8b95a3", "TEXT_MUTE": "#5f6875",
+    "TEXT_ON_ACCENT": "#ffffff",
+    "SCROLL": "#333c49", "SCROLL_HOVER": "#47525f",
+    "OK": "#3fb950", "WARN": "#d29922", "ERR": "#f85149",
+    "OK_BG": "#12281a", "WARN_BG": "#2b2410", "ERR_BG": "#2b1517",
+    "INFO_BG": "#152238", "DIM_BG": "#1b212a",
+    "INPUT_BG": "#1c222c", "INPUT_DISABLED": "#5a6472", "INPUT_DISABLED_LINE": "#232a34",
+    "INVALID_BG": "#2b1a1c",
+    "VIEW_BG": (0.070, 0.086, 0.114), "VIEW_BG2": (0.16, 0.19, 0.25),
+    "VIEW_EMPTY": "#8b95a1",
+    "GRID": (0.22, 0.26, 0.32),
+}
+
+LIGHT = {
+    "name": "light", "label": "浅色",
+    "ACCENT": "#2563eb", "ACCENT_SOFT": "#dbeafe", "ACCENT_HOVER": "#1d4ed8",
+    "ACCENT_TEXT": "#1e3a8a", "ACCENT_LINE": "#93b4f0",
+    "BG0": "#f4f6f9", "BG1": "#ffffff", "BG2": "#f0f3f7", "BG3": "#e4e9f0",
+    "BG_ALT": "#fafbfd", "BG_HOVER": "#e8eefb",
+    "LINE": "#d5dce6", "LINE_SOFT": "#e3e8ef",
+    "TEXT": "#1b2430", "TEXT_DIM": "#5b6673", "TEXT_MUTE": "#8b95a2",
+    "TEXT_ON_ACCENT": "#ffffff",
+    "SCROLL": "#c3cbd6", "SCROLL_HOVER": "#a8b2bf",
+    "OK": "#1a7f37", "WARN": "#9a6700", "ERR": "#c6282f",
+    "OK_BG": "#e6f5ea", "WARN_BG": "#fdf4d9", "ERR_BG": "#fbe8e9",
+    "INFO_BG": "#e6effd", "DIM_BG": "#eef1f5",
+    "INPUT_BG": "#ffffff", "INPUT_DISABLED": "#9aa4b1", "INPUT_DISABLED_LINE": "#e3e8ef",
+    "INVALID_BG": "#fbe8e9",
+    # 3D 视口：浅主题下用近白的灰渐变，否则中间一块黑板和四周割裂
+    "VIEW_BG": (0.945, 0.955, 0.968), "VIEW_BG2": (1.0, 1.0, 1.0),
+    "VIEW_EMPTY": "#8b95a2",
+    "GRID": (0.78, 0.81, 0.85),
+}
+
+# ---------------------------------------------------------------- 字号层级
+
+# 原来字号是散的：11px 用于单位与状态、12px 用于说明、13px 用于标题，
+# 全局默认字号还是系统默认。结果是"标题比正文还小"、参数名和说明同一个大小，
+# 扫一眼分不清哪个是能改的、哪个是解释。
+#
+# 这里定死一套层级，界面各处只引用语义名（不写死 px）：
+#   TITLE  面板/窗口主标题
+#   HEAD   分组小节标题（几何参数、截面编辑…）
+#   BODY   正文与可编辑控件（参数名、按钮、表格内容）
+#   DESC   辅助说明（单位、影响提示、表格副文本）
+#   MICRO  极小的角标与元信息（计数、徽标）
+FONT_SIZES = {
+    "TITLE": 16,
+    "HEAD": 14,
+    "BODY": 13,
+    "DESC": 12,
+    "MICRO": 11,
+}
+
+
+def fs(name):
+    """取语义字号（px）。`theme.fs("HEAD")` → 14"""
+    return FONT_SIZES[name]
+
+
+def fs_px(name):
+    return f"{FONT_SIZES[name]}px"
+
+_THEMES = {"dark": DARK, "light": LIGHT}
+_current = "dark"
+_listeners = []
+
+
+def current_name():
+    return _current
+
+
+def is_dark():
+    return _current == "dark"
+
+
+def tokens(name=None):
+    return _THEMES.get(name or _current, DARK)
+
+
+def __getattr__(name):
+    """`theme.LINE` 这类访问永远取当前主题的值（PEP 562）。"""
+    t = _THEMES[_current]
+    if name in t:
+        return t[name]
+    raise AttributeError(f"theme has no token {name!r}")
+
+
+def on_theme_changed(cb):
+    """注册主题切换回调；重复注册同一函数会被忽略。"""
+    if cb not in _listeners:
+        _listeners.append(cb)
+
+
+def build_qss(t=None):
+    c = t or _THEMES[_current]
+    f = FONT_SIZES
+    return f"""
+* {{ font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "PingFang SC", sans-serif;
+    font-size: {f['BODY']}px; }}
+QMainWindow, QWidget {{ background: {c['BG0']}; color: {c['TEXT']}; }}
 /* 3D 视口是 QVTKRenderWindowInteractor 的原生子窗口：QSS 的父级背景会被它
    继承绘制，把 VTK 渲出的画面整块盖住（表现为视口一片空白）。这里显式放行。 */
 QVTKRenderWindowInteractor {{ background: transparent; border: none; }}
-QWidget#Sidebar, QWidget#RightBar {{ background: {BG1}; }}
-QLabel {{ color: {TEXT}; background: transparent; }}
-QMenuBar {{ background: {BG1}; color: {TEXT}; border-bottom: 1px solid {LINE}; }}
+QWidget#Sidebar, QWidget#RightBar, QWidget#FuncPage {{ background: {c['BG1']}; }}
+QWidget#PreviewBand {{ background: {c['BG1']}; border-top: 1px solid {c['LINE']}; }}
+/* 最左侧功能栏：底色比侧栏深一档，与部件树分开；选中项用左侧竖条 + 浅底，
+   竖条是唯一不依赖颜色深浅的"当前在哪一页"标记，浅色主题下也认得出。 */
+QWidget#FuncRail {{ background: {c['BG0']}; border-right: 1px solid {c['LINE']}; }}
+QWidget#FuncRail QToolButton {{ padding: 0; border: none;
+    border-left: 2px solid transparent; border-radius: 6px;
+    color: {c['TEXT_DIM']}; }}
+QWidget#FuncRail QToolButton:hover {{ background: {c['BG2']}; }}
+QWidget#FuncRail QToolButton:checked {{ background: {c['ACCENT_SOFT']};
+    border-left: 2px solid {c['ACCENT']}; color: {c['ACCENT_TEXT']}; }}
+QLabel {{ color: {c['TEXT']}; background: transparent; }}
+QMenuBar {{ background: {c['BG1']}; color: {c['TEXT']}; border-bottom: 1px solid {c['LINE']}; }}
 QMenuBar::item {{ padding: 5px 11px; background: transparent; }}
-QMenuBar::item:selected {{ background: {ACCENT_SOFT}; }}
-QMenu {{ background: {BG2}; border: 1px solid {LINE}; padding: 4px; }}
+QMenuBar::item:selected {{ background: {c['ACCENT_SOFT']}; }}
+QMenu {{ background: {c['BG1']}; color: {c['TEXT']}; border: 1px solid {c['LINE']}; padding: 4px; }}
 QMenu::item {{ padding: 6px 22px; border-radius: 4px; }}
-QMenu::item:selected {{ background: {ACCENT_SOFT}; }}
-QToolBar {{ background: {BG1}; border-bottom: 1px solid {LINE}; spacing: 4px; padding: 4px 6px; }}
-QToolButton {{ background: transparent; color: {TEXT}; padding: 5px 9px; border-radius: 5px; }}
-QToolButton:hover {{ background: {BG2}; }}
-QToolButton:pressed {{ background: {ACCENT_SOFT}; }}
-QPushButton {{ background: {BG2}; color: {TEXT}; border: 1px solid {LINE};
+QMenu::item:selected {{ background: {c['ACCENT_SOFT']}; color: {c['TEXT']}; }}
+QMenu::separator {{ height: 1px; background: {c['LINE']}; margin: 4px 8px; }}
+QToolBar {{ background: {c['BG1']}; border-bottom: 1px solid {c['LINE']}; spacing: 4px; padding: 4px 6px; }}
+QToolBar QLabel {{ color: {c['TEXT_DIM']}; font-size: {f['DESC']}px; }}
+QToolButton {{ background: transparent; color: {c['TEXT']}; padding: 5px 9px; border-radius: 5px; }}
+QToolButton:hover {{ background: {c['BG2']}; }}
+QToolButton:pressed {{ background: {c['ACCENT_SOFT']}; }}
+QPushButton {{ background: {c['BG2']}; color: {c['TEXT']}; border: 1px solid {c['LINE']};
                padding: 6px 12px; border-radius: 5px; }}
-QPushButton:hover {{ border-color: {ACCENT}; }}
-QPushButton:pressed {{ background: {ACCENT_SOFT}; }}
-QPushButton#primary {{ background: {ACCENT}; border-color: {ACCENT}; color: #ffffff; font-weight: 600; }}
-QPushButton#primary:hover {{ background: #5c99ff; }}
-QPushButton:disabled {{ color: #5a6472; border-color: #232a34; }}
+QPushButton:hover {{ border-color: {c['ACCENT']}; }}
+QPushButton:pressed {{ background: {c['ACCENT_SOFT']}; }}
+QPushButton#primary {{ background: {c['ACCENT']}; border-color: {c['ACCENT']}; color: {c['TEXT_ON_ACCENT']}; font-weight: 600; }}
+QPushButton#primary:hover {{ background: {c['ACCENT_HOVER']}; }}
+QPushButton:disabled {{ color: {c['INPUT_DISABLED']}; border-color: {c['INPUT_DISABLED_LINE']}; }}
 /* 「添加部件」：主操作按钮，视觉上要能一眼找到 */
 QToolButton#addPart {{
-    background: {ACCENT_SOFT}; color: #dce6f5;
-    border: 1px solid #2f4a72; border-radius: 5px;
-    padding: 6px 10px; text-align: left; font-weight: 600; }}
-QToolButton#addPart:hover {{ background: #22364f; border-color: {ACCENT}; color: #ffffff; }}
-QToolButton#addPart:pressed {{ background: {ACCENT}; color: #ffffff; }}
+    background: {c['ACCENT_SOFT']}; color: {c['ACCENT_TEXT']};
+    border: 1px solid {c['ACCENT_LINE']}; border-radius: 5px;
+    padding: 7px 10px; text-align: left; font-weight: 600; font-size: {f['BODY']}px; }}
+QToolButton#addPart:hover {{ background: {c['BG_HOVER']}; border-color: {c['ACCENT']}; }}
+QToolButton#addPart:pressed {{ background: {c['ACCENT']}; color: {c['TEXT_ON_ACCENT']}; }}
 QToolButton#addPart::menu-indicator {{ image: none; subcontrol-position: right center;
     right: 8px; }}
+/* 主题切换：两个互斥的分段按钮 */
+QPushButton#themeSeg {{ background: {c['BG2']}; border: 1px solid {c['LINE']};
+    border-radius: 5px; padding: 4px 10px; color: {c['TEXT_DIM']}; }}
+QPushButton#themeSeg:checked {{ background: {c['ACCENT_SOFT']}; color: {c['ACCENT_TEXT']};
+    border-color: {c['ACCENT_LINE']}; font-weight: 600; }}
 QTreeWidget, QTableWidget, QListWidget, QPlainTextEdit, QTextEdit {{
-    background: {BG1}; alternate-background-color: #171d25;
-    border: 1px solid {LINE}; border-radius: 6px; selection-background-color: {ACCENT_SOFT};
-    selection-color: #ffffff; }}
-QHeaderView::section {{ background: {BG2}; color: {TEXT_DIM}; border: none;
-    border-bottom: 1px solid {LINE}; padding: 5px 6px; }}
-QTreeWidget::item {{ padding: 3px 2px; }}
-QTreeWidget::item:selected {{ background: {ACCENT_SOFT}; }}
+    background: {c['BG1']}; alternate-background-color: {c['BG_ALT']};
+    border: 1px solid {c['LINE']}; border-radius: 6px; selection-background-color: {c['ACCENT_SOFT']};
+    selection-color: {c['TEXT']}; }}
+QHeaderView::section {{ background: {c['BG2']}; color: {c['TEXT_DIM']}; border: none;
+    border-bottom: 1px solid {c['LINE']}; padding: 6px 6px; font-size: {f['DESC']}px; }}
+QTreeWidget::item {{ padding: 4px 2px; }}
+QTreeWidget::item:selected {{ background: {c['ACCENT_SOFT']}; color: {c['TEXT']}; }}
 QLineEdit, QDoubleSpinBox, QSpinBox, QComboBox {{
-    background: {BG2}; border: 1px solid {LINE}; border-radius: 4px;
-    padding: 4px 6px; color: {TEXT}; min-height: 18px; }}
-QLineEdit:focus, QDoubleSpinBox:focus, QSpinBox:focus, QComboBox:focus {{ border-color: {ACCENT}; }}
-QLineEdit[invalid="true"], QDoubleSpinBox[invalid="true"] {{ border-color: {ERR}; background: #2b1a1c; }}
+    background: {c['INPUT_BG']}; border: 1px solid {c['LINE']}; border-radius: 4px;
+    padding: 4px 6px; color: {c['TEXT']}; min-height: 20px; }}
+QLineEdit:focus, QDoubleSpinBox:focus, QSpinBox:focus, QComboBox:focus {{ border-color: {c['ACCENT']}; }}
+QLineEdit[invalid="true"], QDoubleSpinBox[invalid="true"] {{ border-color: {c['ERR']}; background: {c['INVALID_BG']}; }}
 QComboBox::drop-down {{ border: none; width: 16px; }}
-QComboBox QAbstractItemView {{ background: {BG2}; border: 1px solid {LINE};
-    selection-background-color: {ACCENT_SOFT}; }}
-QGroupBox {{ border: 1px solid {LINE}; border-radius: 6px; margin-top: 14px; padding-top: 6px; }}
-QGroupBox::title {{ subcontrol-origin: margin; left: 10px; padding: 0 4px; color: {TEXT_DIM}; }}
-QTabWidget::pane {{ border: 1px solid {LINE}; border-radius: 6px; top: -1px; }}
-QTabBar::tab {{ background: transparent; color: {TEXT_DIM}; padding: 6px 14px;
-    border-bottom: 2px solid transparent; }}
-QTabBar::tab:selected {{ color: {TEXT}; border-bottom: 2px solid {ACCENT}; }}
-QSplitter::handle {{ background: {LINE}; }}
-QStatusBar {{ background: {BG1}; border-top: 1px solid {LINE}; color: {TEXT_DIM}; }}
-QStatusBar QLabel {{ color: {TEXT_DIM}; }}
-QProgressBar {{ background: {BG2}; border: none; border-radius: 3px; height: 6px; text-align: center; }}
-QProgressBar::chunk {{ background: {ACCENT}; border-radius: 3px; }}
+QComboBox QAbstractItemView {{ background: {c['BG1']}; color: {c['TEXT']};
+    border: 1px solid {c['LINE']}; selection-background-color: {c['ACCENT_SOFT']};
+    selection-color: {c['TEXT']}; }}
+QGroupBox {{ border: 1px solid {c['LINE']}; border-radius: 6px; margin-top: 14px; padding-top: 6px; }}
+QGroupBox::title {{ subcontrol-origin: margin; left: 10px; padding: 0 4px; color: {c['TEXT_DIM']}; }}
+QTabWidget::pane {{ border: 1px solid {c['LINE']}; border-radius: 6px; top: -1px; }}
+QTabBar::tab {{ background: transparent; color: {c['TEXT_DIM']}; padding: 7px 16px;
+    border-bottom: 2px solid transparent; font-size: {f['BODY']}px; }}
+QTabBar::tab:selected {{ color: {c['TEXT']}; border-bottom: 2px solid {c['ACCENT']}; }}
+QSplitter::handle {{ background: {c['LINE']}; }}
+QSplitter::handle:hover {{ background: {c['ACCENT']}; }}
+QStatusBar {{ background: {c['BG1']}; border-top: 1px solid {c['LINE']}; color: {c['TEXT_DIM']}; }}
+QStatusBar QLabel {{ color: {c['TEXT_DIM']}; font-size: {f['DESC']}px; }}
+QProgressBar {{ background: {c['BG2']}; border: none; border-radius: 3px; height: 6px; text-align: center; }}
+QProgressBar::chunk {{ background: {c['ACCENT']}; border-radius: 3px; }}
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 0; }}
-QScrollBar::handle:vertical {{ background: #333c49; border-radius: 5px; min-height: 24px; }}
-QScrollBar::handle:vertical:hover {{ background: #47525f; }}
+QScrollBar::handle:vertical {{ background: {c['SCROLL']}; border-radius: 5px; min-height: 24px; }}
+QScrollBar::handle:vertical:hover {{ background: {c['SCROLL_HOVER']}; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
 QScrollBar:horizontal {{ background: transparent; height: 10px; }}
-QScrollBar::handle:horizontal {{ background: #333c49; border-radius: 5px; min-width: 24px; }}
+QScrollBar::handle:horizontal {{ background: {c['SCROLL']}; border-radius: 5px; min-width: 24px; }}
 QCheckBox {{ spacing: 6px; }}
-QCheckBox::indicator {{ width: 14px; height: 14px; border: 1px solid {LINE};
-    border-radius: 3px; background: {BG2}; }}
-QCheckBox::indicator:checked {{ background: {ACCENT}; border-color: {ACCENT}; }}
-QToolTip {{ background: {BG2}; color: {TEXT}; border: 1px solid {LINE}; padding: 4px 6px; }}
-QSlider::groove:horizontal {{ height: 4px; background: {BG2}; border-radius: 2px; }}
-QSlider::handle:horizontal {{ background: {ACCENT}; width: 12px; margin: -5px 0; border-radius: 6px; }}
+QCheckBox::indicator {{ width: 14px; height: 14px; border: 1px solid {c['LINE']};
+    border-radius: 3px; background: {c['INPUT_BG']}; }}
+QCheckBox::indicator:checked {{ background: {c['ACCENT']}; border-color: {c['ACCENT']}; }}
+QToolTip {{ background: {c['BG1']}; color: {c['TEXT']}; border: 1px solid {c['LINE']}; padding: 4px 6px; }}
+
+/* 滑块：参数行里的连续调节。轨道细、手柄大，暗色下不发白。 */
+QSlider::groove:horizontal {{ height: 4px; background: {c['BG3']}; border-radius: 2px; }}
+QSlider::sub-page:horizontal {{ background: {c['ACCENT']}; border-radius: 2px; }}
+QSlider::handle:horizontal {{ background: {c['ACCENT']}; width: 13px; height: 13px;
+    margin: -5px 0; border-radius: 7px; border: 2px solid {c['BG1']}; }}
+QSlider::handle:horizontal:hover {{ background: {c['ACCENT_HOVER']}; }}
+QSlider::groove:horizontal:disabled {{ background: {c['BG2']}; }}
+QSlider::handle:horizontal:disabled {{ background: {c['INPUT_DISABLED']}; }}
+
+/* 数值步进控件：◀ 值 ▶。不用 QSpinBox —— 它的滚轮会误改参数。 */
+NumericField {{ background: {c['INPUT_BG']}; border: 1px solid {c['LINE']}; border-radius: 4px; }}
+NumericField[focused="true"] {{ border-color: {c['ACCENT']}; }}
+NumericField[invalid="true"] {{ border-color: {c['ERR']}; background: {c['INVALID_BG']}; }}
+NumericField[warn="true"] {{ border-color: {c['WARN']}; }}
+NumericField[enabled="false"] {{ background: {c['BG2']}; }}
+QToolButton#numStep {{ background: transparent; border: none; color: {c['TEXT_DIM']};
+    padding: 0; margin: 0; border-radius: 3px; }}
+QToolButton#numStep:hover {{ background: {c['BG3']}; color: {c['TEXT']}; }}
+QToolButton#numStep:pressed {{ background: {c['ACCENT_SOFT']}; color: {c['ACCENT_TEXT']}; }}
+QToolButton#numStep:disabled {{ color: {c['INPUT_DISABLED']}; }}
+QLineEdit#numEdit {{ background: transparent; border: none; padding: 0; margin: 0;
+    color: {c['TEXT']}; }}
+QLineEdit#numEdit:focus {{ border: none; }}
+QLineEdit#numEdit:disabled {{ color: {c['INPUT_DISABLED']}; }}
+
+/* 参数行的分段小标题（"几何参数"这类）：字大一号 + 左侧竖条 + 下方细线 */
+QToolButton#groupHead {{ border: none; border-left: 3px solid {c['ACCENT']};
+    background: transparent; color: {c['TEXT']}; font-size: {f['HEAD']}px;
+    font-weight: 600; padding: 6px 2px 6px 7px; text-align: left; }}
+QToolButton#groupHead:hover {{ background: {c['BG2']}; }}
+/* 截面编辑的段号标签页（#0 #1 #2 …） */
+QToolButton#secTab {{ border: 1px solid {c['LINE']}; border-radius: 4px;
+    background: {c['BG2']}; color: {c['TEXT_DIM']}; padding: 4px 10px;
+    font-size: {f['DESC']}px; min-width: 30px; }}
+QToolButton#secTab:hover {{ background: {c['BG3']}; color: {c['TEXT']}; }}
+QToolButton#secTab:checked {{ background: {c['ACCENT_SOFT']}; color: {c['ACCENT_TEXT']};
+    border-color: {c['ACCENT_LINE']}; font-weight: 600; }}
 """
 
+
+def _make_palette(t):
+    """与主题配套的调色板。
+
+    QSS 只覆盖它认识的控件与子控件；原生对话框、菜单阴影、VTK 原生子窗口
+    周围那圈底色都取 palette。只换 QSS 不换 palette，浅色主题下会留下深色
+    边角（表现为"切了主题但窗口某几块还是黑的"）。
+    """
+    from PySide6.QtGui import QPalette
+    p = QPalette()
+    p.setColor(QPalette.Window, QColor(t["BG0"]))
+    p.setColor(QPalette.WindowText, QColor(t["TEXT"]))
+    p.setColor(QPalette.Base, QColor(t["BG1"]))
+    p.setColor(QPalette.AlternateBase, QColor(t["BG_ALT"]))
+    p.setColor(QPalette.Text, QColor(t["TEXT"]))
+    p.setColor(QPalette.Button, QColor(t["BG2"]))
+    p.setColor(QPalette.ButtonText, QColor(t["TEXT"]))
+    p.setColor(QPalette.BrightText, QColor(t["ERR"]))
+    p.setColor(QPalette.Highlight, QColor(t["ACCENT_SOFT"]))
+    p.setColor(QPalette.HighlightedText, QColor(t["TEXT"]))
+    p.setColor(QPalette.ToolTipBase, QColor(t["BG1"]))
+    p.setColor(QPalette.ToolTipText, QColor(t["TEXT"]))
+    p.setColor(QPalette.PlaceholderText, QColor(t["TEXT_MUTE"]))
+    for role in (QPalette.Text, QPalette.ButtonText, QPalette.WindowText):
+        p.setColor(QPalette.Disabled, role, QColor(t["INPUT_DISABLED"]))
+    return p
+
+
+# ---------------------------------------------------------------- 切换
+
+def apply_theme(app, name):
+    """切主题：替换全局 QSS + 调色板 + 通知各面板重设内联样式。"""
+    global _current
+    _current = name if name in _THEMES else "dark"
+    if app is not None:
+        app.setPalette(_make_palette(tokens()))
+        app.setStyleSheet(build_qss(tokens()))
+    for cb in list(_listeners):
+        try:
+            cb(_current)
+        except Exception:            # noqa: BLE001  主题刷新不应拖垮界面
+            pass
+    return _current
+
+
+def init_app(argv, theme_name=None):
+    """创建 QApplication 并装配主题（读上次的选择）。"""
+    QApplication.setHighDpiScaleFactorRoundingPolicy(
+        Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
+    app = QApplication.instance() or QApplication(argv)
+    app.setApplicationName("FlyUI Studio")
+    app.setOrganizationName("FlyUI")
+    app.setStyle("Fusion")
+    if theme_name is None:
+        theme_name = QSettings("FlyUI", "FlyUI Studio").value("ui/theme", "dark")
+    apply_theme(app, str(theme_name))
+    app.setWindowIcon(app_icon())
+    return app
+
+
+def save_theme_choice(name):
+    QSettings("FlyUI", "FlyUI Studio").setValue("ui/theme", name)
+
+
+# ---------------------------------------------------------------- 图标
 
 def app_icon():
     """程序图标。
@@ -112,7 +339,7 @@ def app_icon():
     pm.fill(Qt.transparent)
     p = QPainter(pm)
     p.setRenderHint(QPainter.Antialiasing)
-    p.setBrush(QColor(ACCENT))
+    p.setBrush(QColor(DARK["ACCENT"]))
     p.setPen(Qt.NoPen)
     p.drawRoundedRect(2, 2, 60, 60, 14, 14)
     p.setBrush(QColor("#ffffff"))
@@ -149,64 +376,101 @@ def _pt(x, y):
     return QPoint(x, y)
 
 
+# ---------------------------------------------------------------- 通用控件
+
 class Badge(QLabel):
     """小标签：用于显示"估算""过期""未验证"。"""
 
-    STYLES = {
-        "ok": (OK, "#12281a"),
-        "warn": (WARN, "#2b2410"),
-        "err": (ERR, "#2b1517"),
-        "info": (ACCENT, "#152238"),
-        "dim": (TEXT_DIM, "#1b212a"),
-    }
+    KINDS = ("ok", "warn", "err", "info", "dim")
 
     def __init__(self, text="", kind="dim", parent=None):
         super().__init__(text, parent)
+        self._kind = kind
         self.set_kind(kind)
         self.setAlignment(Qt.AlignCenter)
 
     def set_kind(self, kind, text=None):
-        fg, bg = self.STYLES.get(kind, self.STYLES["dim"])
+        self._kind = kind
+        t = tokens()
+        fg, bg = {
+            "ok": (t["OK"], t["OK_BG"]),
+            "warn": (t["WARN"], t["WARN_BG"]),
+            "err": (t["ERR"], t["ERR_BG"]),
+            "info": (t["ACCENT"], t["INFO_BG"]),
+            "dim": (t["TEXT_DIM"], t["DIM_BG"]),
+        }.get(kind, (t["TEXT_DIM"], t["DIM_BG"]))
         self.setStyleSheet(
             f"color:{fg};background:{bg};border:1px solid {fg}55;border-radius:8px;"
-            f"padding:1px 7px;font-size:11px;")
+            f"padding:1px 7px;font-size:{FONT_SIZES['MICRO']}px;")
         if text is not None:
             self.setText(text)
 
+    def apply_theme(self):
+        self.set_kind(self._kind, self.text())
+
 
 class SectionTitle(QWidget):
-    """小节标题 + 可选右侧控件。"""
+    """小节标题 + 可选右侧控件。
+
+    原来是「加粗 + 大一点点」，在深色底上跟正文几乎分不出来。
+    现在字号走语义层级（HEAD），并带一条左侧竖条——
+    竖条是唯一不依赖颜色深浅的分组标识，浅色主题下也能分辨。
+    """
 
     def __init__(self, text, parent=None):
         super().__init__(parent)
+        self.setObjectName("SectionTitle")
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(6)
         lab = QLabel(text)
-        f = QFont()
-        f.setBold(True)
-        f.setPointSizeF(f.pointSizeF() + 0.5)
-        lab.setFont(f)
+        lab.setFont(_font(FONT_SIZES["HEAD"], bold=True))
+        self.lab = lab
         lay.addWidget(lab)
         lay.addStretch(1)
         self.lay = lay
+        self.apply_theme()
+        # 内联样式切主题时不会自动重刷，自己登记一次
+        on_theme_changed(lambda _name: self.apply_theme())
+
+    def setText(self, text):     # noqa: N802  与 QLabel 同名接口
+        self.lab.setText(text)
+
+    def apply_theme(self):
+        c = tokens()
+        self.setStyleSheet(
+            f"QWidget#SectionTitle {{ border-left: 3px solid {c['ACCENT']};"
+            f"background: transparent; }}"
+            f"QLabel {{ color: {c['TEXT']}; font-size: {FONT_SIZES['HEAD']}px;"
+            f"font-weight: 600; padding-left: 7px; }}")
+
+
+def _font(size, bold=False):
+    """按 px 造一个字体。
+
+    QSS 里的 font-size 用 px，而 QFont 用 pointSize，两套单位混用会差几个像素。
+    凡是走 QFont 的地方（QLabel.setFont）都统一用这里换算，避免字号对不上。
+    """
+    f = QFont()
+    dpi = 96.0
+    try:
+        from PySide6.QtGui import QGuiApplication
+        screen = QGuiApplication.primaryScreen()
+        if screen is not None:
+            dpi = screen.logicalDotsPerInch() or dpi
+    except Exception:            # noqa: BLE001  无窗口环境（如单测）时退回 96
+        pass
+    f.setPointSizeF(size * dpi / 72.0)
+    f.setBold(bold)
+    return f
 
 
 class HLine(QFrame):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setFrameShape(QFrame.HLine)
-        self.setStyleSheet(f"color:{LINE};")
         self.setFixedHeight(1)
+        self.apply_theme()
 
-
-def init_app(argv):
-    """创建 QApplication 并统一主题。"""
-    QApplication.setHighDpiScaleFactorRoundingPolicy(
-        Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
-    app = QApplication.instance() or QApplication(argv)
-    app.setApplicationName("FlyUI Studio")
-    app.setOrganizationName("FlyUI")
-    app.setStyle("Fusion")
-    app.setStyleSheet(QSS)
-    app.setWindowIcon(app_icon())
-    return app
+    def apply_theme(self):
+        self.setStyleSheet(f"color:{tokens()['LINE']};")

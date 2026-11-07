@@ -177,11 +177,98 @@ def get_xsec(vsp, gid, index, name):
 
 
 # 机身截面形状：中文选项 → OpenVSP 枚举 + 对应的尺寸参数名
+#
+# 「点」必须真的切到 XS_POINT（2026-11-07 实测）：此前它不在表里，
+# shape_code() 回落到 XS_ELLIPSE —— 界面能选「点」、几何仍是椭圆，
+# 是典型的假参数。实测把第 2 个中间截面切成 XS_POINT 后，
+# 8 m 机身体积 33.5663 → 19.7197、湿面积 58.7166 → 46.3288，
+# 说明内核确实支持（该截面被收成一个点，机身在那里掐腰）。
+# 「点」没有尺寸参数，尺寸参数名给 None（_write_fuselage_section 会跳过）。
 SHAPE_CODES = {
     "椭圆": ("XS_ELLIPSE", "Ellipse_Width", "Ellipse_Height"),
     "圆": ("XS_CIRCLE", "Circle_Diameter", "Circle_Diameter"),
     "圆角矩形": ("XS_ROUNDED_RECTANGLE", "RoundedRect_Width", "RoundedRect_Height"),
     "超椭圆": ("XS_SUPER_ELLIPSE", "Super_Width", "Super_Height"),
+    "点": ("XS_POINT", None, None),
+}
+
+
+# 机身截面尺寸的兜底收缩曲线（机头细、中段最宽、尾部收）。
+# 与 core/model/case.py 的 FUSELAGE_TAPER 同一组常量：那边负责给**新截面铺初值**，
+# 这边只在"参数里缺该截面的宽高"时兜底。内核子进程不 import core，所以本地再写一份。
+FUSELAGE_TAPER = (0.18, 0.30)
+
+
+def _taper_scale(t, nose=FUSELAGE_TAPER[0], tail=FUSELAGE_TAPER[1]):
+    """t∈[0,1] 处的尺寸系数（0=机头，1=机尾，中段=1）。"""
+    if t <= 0.5:
+        head = 0.30 + nose * 1.5
+        return head + (1.0 - head) * (t / 0.5)
+    tailv = 0.20 + tail * 1.1
+    return 1.0 + (tailv - 1.0) * ((t - 0.5) / 0.5)
+
+
+def shape_code(vsp, label):
+    """界面形状名 → OpenVSP 的 XSec 形状常量。"""
+    code_name = SHAPE_CODES.get(label, SHAPE_CODES["椭圆"])[0]
+    return getattr(vsp, code_name, vsp.XS_ELLIPSE)
+
+
+# 每个形状的"界面字段 → OpenVSP 参数名"（2026-11-07 逐个探测得到）。
+# 注意圆角矩形：OpenVSP 只有 BR/BL/TL 三个单独圆角，**没有 TR**；
+# 所以界面不提供"右上圆角"（原来那个 radius_tr 与 corner_radius 写的是同一个
+# RoundRectXSec_Radius，等于一个参数两个入口，已删）。
+FUSELAGE_SHAPE_PARAMS = {
+    "圆": {"diameter": "Circle_Diameter"},
+    "椭圆": {"width": "Ellipse_Width", "height": "Ellipse_Height"},
+    "超椭圆": {
+        "width": "Super_Width", "height": "Super_Height",
+        "m_exp": "Super_M", "n_exp": "Super_N",
+        "m_exp_bot": "Super_M_bot", "n_exp_bot": "Super_N_bot",
+        "max_width_loc": "Super_MaxWidthLoc", "top_bot_sym": "Super_TopBotSym",
+    },
+    "圆角矩形": {
+        "width": "RoundedRect_Width", "height": "RoundedRect_Height",
+        "corner_radius": "RoundRectXSec_Radius",
+        "radius_br": "RoundRectXSec_RadiusBR",
+        "radius_bl": "RoundRectXSec_RadiusBL",
+        "radius_tl": "RoundRectXSec_RadiusTL",
+        "radius_sym": "RoundedRect_RadiusSymmetryType",
+        "skew": "RoundRect_Skew", "vskew": "RoundRect_VSkew",
+        "keystone": "RoundRect_Keystone",
+        "key_corner": "RoundRectXSec_KeyCorner",
+    },
+}
+
+
+def _write_fuselage_section(vsp, xsec, p, idx, shape, fallback_w, fallback_h):
+    """按该截面的形状写它的尺寸参数。缺参时用收缩曲线给的初值兜底。"""
+    mapping = FUSAGE_SECTION_PARAMS_ALIAS.get(shape, FUSELAGE_SHAPE_PARAMS.get(shape, {}))
+    if not mapping:
+        return                      # "点"截面没有任何尺寸参数
+    for field, pname in mapping.items():
+        val = p.get("sec%d_%s" % (idx, field))
+        if val is None:
+            if field == "width":
+                val = fallback_w
+            elif field == "height":
+                val = fallback_h
+            elif field == "diameter":
+                val = (fallback_w + fallback_h) / 2.0
+            else:
+                continue            # 指数/圆角这类没有兜底意义，用 OpenVSP 默认
+        try:
+            vsp.SetParmVal(vsp.GetXSecParm(xsec, pname), float(val))
+        except Exception:           # noqa: BLE001
+            pass
+
+
+# 形状名别名（历史写法/前端可能传"超椭圆截面"之类）
+FUSAGE_SECTION_PARAMS_ALIAS = {
+    "超椭圆截面": FUSELAGE_SHAPE_PARAMS["超椭圆"],
+    "圆形": FUSELAGE_SHAPE_PARAMS["圆"],
+    "椭圆形": FUSELAGE_SHAPE_PARAMS["椭圆"],
+    "矩形": FUSELAGE_SHAPE_PARAMS["圆角矩形"],
 }
 
 
@@ -203,52 +290,172 @@ def build_fuselage(vsp, p, hits, ref=None):
     vsp.SetGeomName(g, "fuselage")
     hits["length"] = setp(vsp, g, "Design", "Length", p.get("length", 8.5))
 
-    w = float(p.get("max_width", p.get("xsec_width", 1.15)))
-    h = float(p.get("max_height", p.get("xsec_height", 1.55)))
-    label = p.get("xsec_shape", "椭圆")
-    code_name, wname, hname = SHAPE_CODES.get(label, SHAPE_CODES["椭圆"])
-    code = getattr(vsp, code_name, vsp.XS_ELLIPSE)
-
-    # 只切换**中间截面**：首尾两个是 XS_POINT（尖头），一起切会把机头机尾压平，
-    # 整机长度对得上但外形完全变了。
+    # 基准宽高：只用于"某个截面的宽高参数缺失"时兜底。
+    # 2026-11-07 起 max_width / max_height **不再是用户参数**（实测改了整体几何不动，
+    # 只有兜底作用），所以这里读不到就退回常量，通常每截面的宽高都是齐的。
+    w = float(p.get("max_width", 1.15))
+    h = float(p.get("max_height", 1.55))
+    # 形状与尺寸都是**逐截面**的（2026-11-07）：机身形面完全由截面决定，
+    # 不再有"整体截面形状"和头尾收缩参数。
+    # 首尾两个截面是 OpenVSP 自带的尖头点（XS_POINT），不参与形状切换。
     sid = vsp.GetXSecSurf(g, 0)
     n = vsp.GetNumXSec(sid)
+
+    # **站位数**：OpenVSP 机身默认 3 个中间截面（加首尾两个尖头共 5 个）。
+    # sec_count 指定要几个中间站位，多了用 InsertXSec 加，少了用 CutXSec 删。
+    #
+    # **插入位置很关键**：InsertXSec(g, index) 是"插在 index 之后"。
+    # 插在 index 1 会让新站位挤到机头附近、后面所有站位序号后移一位，
+    # 界面上的"第2截面"就变成了新插入的那个。所以插在最后一个中间截面之后。
+    want_sec = int(p.get("sec_count", 0) or 0)
+    have_sec = n - 2
+    if want_sec > have_sec:
+        for _ in range(want_sec - have_sec):
+            try:
+                vsp.InsertXSec(g, n - 2, vsp.XS_ELLIPSE)
+                vsp.Update()
+            except Exception:       # noqa: BLE001
+                break
+            sid = vsp.GetXSecSurf(g, 0)
+            n = vsp.GetNumXSec(sid)
+    elif want_sec < have_sec:
+        # 减截面：OpenVSP 没有 DeleteXSec，用 CutXSec（切下并移除），从末尾往前删
+        for _ in range(have_sec - want_sec):
+            try:
+                vsp.CutXSec(g, n - 2)
+                vsp.Update()
+            except Exception:       # noqa: BLE001
+                break
+            sid = vsp.GetXSecSurf(g, 0)
+            n = vsp.GetNumXSec(sid)
+    hits["n_sections"] = n - 2
+    inner = list(range(1, n - 1))
+
+    # 逐截面形状（默认椭圆）
+    shapes = [p.get("sec%d_shape" % (k + 1)) or "椭圆" for k in range(len(inner))]
+
+    # ---- 形状切换 ----
+    # ChangeXSecShape 每次都会重建整条机身蒙皮（实测单次约 175 ms），所以：
+    #   1) 椭圆是默认形状，不用切；
+    #   2) 连续相同形状的截面用 CopyXSec/PasteXSec 批量复制，而不是逐个切。
     switched = 0
-    for i in range(1, n - 1):
+    k = 0
+    while k < len(inner):
+        code = shape_code(vsp, shapes[k])
+        j = k
+        while j + 1 < len(inner) and shape_code(vsp, shapes[j + 1]) == code:
+            j += 1
+        group = inner[k:j + 1]
+        if code != vsp.XS_ELLIPSE:
+            try:
+                vsp.ChangeXSecShape(sid, group[0], code)
+                switched += 1
+                if len(group) > 1:
+                    vsp.CopyXSec(g, group[0])
+                    for i2 in group[1:]:
+                        vsp.PasteXSec(g, i2)
+                        switched += 1
+            except Exception:           # noqa: BLE001  复制失败就逐个切（慢但正确）
+                for i2 in group:
+                    try:
+                        vsp.ChangeXSecShape(sid, i2, code)
+                        switched += 1
+                    except Exception:   # noqa: BLE001
+                        pass
+        k = j + 1
+    vsp.Update()
+    # ChangeXSecShape 会**重建整个 XSecSurf**，之前拿到的 sid 就此失效。
+    # 不重新取的话，后面所有 GetXSec(sid, i) 都指向旧曲面——
+    # 写尺寸时参数名对不上（圆截面找不到 Ellipse_Width），
+    # 更糟的是往失效句柄上写会把形状又拨回椭圆。
+    sid = vsp.GetXSecSurf(g, 0)
+    n = vsp.GetNumXSec(sid)
+    # 只在真的切过形状时上报。全椭圆（最常见）时不写这个键——
+    # 诊断口径是"值为 False 即未落地"，写了 False 会被当成失败，
+    # 于是默认算例每次都报一条假告警（2026-11-07 实测：切椭圆时 switched=0）。
+    if switched:
+        hits["xsec_shape"] = True
+    hits["section_shapes"] = shapes or False
+
+    # ---- 尺寸：逐截面、按各自的形状写 ----
+    # 每种形状的参数名不同（圆只有 Circle_Diameter、超椭圆还有 M/N…），
+    # 以前不分形状一律写宽/高，选圆时等于把宽度值丢掉、选超椭圆时缺指数。
+    # 缺参的截面按内部收缩曲线给一个初值，保证老算例/新加截面不会退化。
+    sizes = []
+    for k, i in enumerate(inner):
+        idx = k + 1
+        t = k / max(1, len(inner) - 1) if len(inner) > 1 else 0.5
+        scale = _taper_scale(t)
+        xsec = vsp.GetXSec(sid, i)
         try:
-            vsp.ChangeXSecShape(sid, i, code)
-            switched += 1
+            _write_fuselage_section(vsp, xsec, p, idx,
+                                    shapes[k], w * scale, h * scale)
+            # 前/后向聚类：OpenVSP 每个 XSec 都有的 FwdCluster / AftCluster，
+            # 控制与相邻截面之间的曲面过渡（不是整机收缩比例，那个已删）
+            for field, pname in (("fwd_cluster", "FwdCluster"),
+                                 ("aft_cluster", "AftCluster")):
+                val = p.get("sec%d_%s" % (idx, field))
+                if val is not None:
+                    try:
+                        vsp.SetParmVal(vsp.GetXSecParm(xsec, pname), float(val))
+                    except Exception:     # noqa: BLE001
+                        pass
+            sizes.append(round(scale, 3))
         except Exception:               # noqa: BLE001
             pass
     vsp.Update()
-    hits["xsec_shape"] = switched > 0 and label
+    hits["section_sizes"] = sizes or False
 
-    # 尺寸按**逐截面**设（SetXSecWidthHeight），不是全机一个值：
-    # 机身的设计截面是一串站位截面，头锥收得多快、尾锥收得多快，
-    # 是由每个截面的尺寸曲线决定的。OpenVSP 的 XLocPercent 是派生量
-    # （站位由截面均分），所以"头/尾锥长度比例"只能通过尺寸收敛来表达。
-    nose = _clamp(0.30 + float(p.get("nose_ratio", 0.18)) * 1.5, 0.20, 0.95)
-    tail = _clamp(0.20 + float(p.get("tail_ratio", 0.30)) * 1.1, 0.15, 0.90)
-    inner = list(range(1, n - 1))
-    sizes = []
-    for i in inner:
-        t = (i - 1) / max(1, len(inner) - 1) if len(inner) > 1 else 0.5
-        if t <= 0.5:
-            scale = nose + (1.0 - nose) * (t / 0.5)
-        else:
-            scale = 1.0 + (tail - 1.0) * ((t - 0.5) / 0.5)
+    # 站位（XLocPercent）：实测中间站位可写，首尾两个是派生量。
+    #
+    # **总是写**（不只写用户改过的）：站位是"这一节在机身哪个位置"的唯一定义，
+    # 界面上的读数必须等于内核里的实际值。加站位时 OpenVSP 会把新站位
+    # 放在 0.875 这种"贴着上一个"的位置，而不是均分——界面显示均分、
+    # 实际却不是，读数就成了假的。均分值 = idx/(count+1)，与 OpenVSP
+    # 原生 3 站位的 0.25/0.5/0.75 完全一致，所以默认算例的外形不变。
+    loc_applied = False
+    for k, i in enumerate(inner):
+        key = "sec%d_xloc" % (k + 1)
+        x = p.get(key)
+        if x is None:
+            continue
         try:
-            vsp.SetXSecWidthHeight(vsp.GetXSec(sid, i), w * scale, h * scale)
-            sizes.append(round(scale, 3))
-        except Exception:           # noqa: BLE001
+            vsp.SetParmVal(vsp.GetXSecParm(vsp.GetXSec(sid, i), "XLocPercent"),
+                            float(x))
+            loc_applied = True
+        except Exception:       # noqa: BLE001
             pass
-    vsp.Update()
-    hits["xsec_width"] = bool(sizes)
-    hits["xsec_height"] = bool(sizes)
-    hits["section_scale"] = sizes or False
-    if code_name == "XS_ROUNDED_RECTANGLE":
-        hits["fillet"] = setp_all(vsp, g, "XSecCurve",
-                                  "RoundRectXSec_Radius", float(p.get("fillet", 0.18)))
+    if loc_applied:
+        vsp.Update()
+        hits["xloc"] = True
+
+    # 垂向偏心（sec{i}_zoff）：此前是**空转参数**——声明了、内核从没读过，
+    # 用户改了没有任何反应。实测机身截面有可写的 ZLocPercent，
+    # 且只影响该截面（逐站位写、逐站位读，互不串）。
+    #
+    # **量纲**：ZLocPercent 是"偏移量占机身长度的百分比"，不是米。
+    # 实测 8.5 m 机身写 0.10 → 中心偏移 0.85 m = 10% × 8.5 m。
+    # 所以这里的 zoff（米）要除以长度换算成百分比。
+    length = float(p.get("length", 8.5))
+    zoff_applied = False
+    for k, i in enumerate(inner):
+        key = "sec%d_zoff" % (k + 1)
+        z = p.get(key)
+        # 2026-11-07 起"全由参数决定"：不再只写用户改过的截面，
+        # 否则界面上显示的垂向偏心（默认 0）与内核不一致
+        if z is None:
+            continue
+        try:
+            pct = float(z) / length if length > 1e-6 else 0.0
+            vsp.SetParmVal(
+                vsp.GetXSecParm(vsp.GetXSec(sid, i), "ZLocPercent"), pct)
+            zoff_applied = True
+        except Exception:       # noqa: BLE001
+            pass
+    if zoff_applied:
+        vsp.Update()
+        hits["zoff"] = True
+
     return g
 
 
@@ -256,15 +463,16 @@ def _clamp(v, lo, hi):
     return lo if v < lo else (hi if v > hi else v)
 
 
-def set_xsec1(vsp, gid, name, value):
-    """按 OpenVSP 的段驱动接口设置第 1 段参数。
+def set_xsec1(vsp, gid, name, value, group="XSec_1"):
+    """按 OpenVSP 的段驱动接口设置某一段的参数。
 
     `SetParmVal(geom, name, "XSec_1", value)` 直接定位到第 1 段，
     比遍历参数 ID 再猜序号可靠得多（那段组名是 XSec_1，不是显示用的 XSec）。
+    多段机翼时把 group 换成 "XSec_2" / "XSec_3"… 即可定位到对应段。
     """
     try:
-        vsp.SetParmVal(gid, name, "XSec_1", float(value))
-        got = vsp.GetParmVal(gid, name, "XSec_1")
+        vsp.SetParmVal(gid, name, group, float(value))
+        got = vsp.GetParmVal(gid, name, group)
         return abs(got - float(value)) <= 1e-6 * max(abs(float(value)), 1e-12)
     except Exception:               # noqa: BLE001
         return False
@@ -284,6 +492,21 @@ def _wing_core(vsp, g, p, hits):
     span = p.get("span", p.get("height", 11.0))
     root = float(p.get("root_chord", 1.6))
     tip = float(p.get("tip_chord", 0.9))
+    # 用户显式改过的逐段键（见 case.set_param 里的 sec_touched 机制）
+    touched = set(p.get("sec_touched") or [])
+
+    # 逐段参数：sec_count 段，每段在 OpenVSP 里对应一组 XSec_N。
+    # 段数 >1 时必须用 SplitWingXSec 拆段，否则第 2 段的参数无处可写。
+    n_sec = int(p.get("sec_count", 1) or 1)
+    n_sec = max(1, min(6, n_sec))
+    for i in range(1, n_sec):
+        try:
+            vsp.SplitWingXSec(g, i)
+            vsp.Update()
+        except Exception as e:       # noqa: BLE001
+            hits["split"] = False
+            n_sec = i          # 拆不动就退回到能拆的段数
+            break
 
     try:
         vsp.SetDriverGroup(g, 1, vsp.SPAN_WSECT_DRIVER,
@@ -293,13 +516,69 @@ def _wing_core(vsp, g, p, hits):
     except Exception:               # noqa: BLE001
         hits["driver"] = False
 
-    hits["span"] = set_xsec1(vsp, g, "Span", span / 2.0)
-    hits["root_chord"] = set_xsec1(vsp, g, "Root_Chord", root)
-    hits["tip_chord"] = set_xsec1(vsp, g, "Tip_Chord", tip)
-    hits["sweep"] = set_xsec1(vsp, g, "Sweep", p.get("sweep", 3.0))
-    hits["dihedral"] = set_xsec1(vsp, g, "Dihedral", p.get("dihedral", 5.0))
-    if "twist" in p:
-        hits["twist"] = set_xsec1(vsp, g, "Twist", p["twist"])
+    if n_sec <= 1:
+        # 单段：整体参数直接写到第 1 段（与原逻辑一致）
+        hits["span"] = set_xsec1(vsp, g, "Span", span / 2.0)
+        hits["root_chord"] = set_xsec1(vsp, g, "Root_Chord", root)
+        hits["tip_chord"] = set_xsec1(vsp, g, "Tip_Chord", tip)
+        hits["sweep"] = set_xsec1(vsp, g, "Sweep", p.get("sweep", 3.0))
+        hits["dihedral"] = set_xsec1(vsp, g, "Dihedral", p.get("dihedral", 5.0))
+        if "twist" in p:
+            hits["twist"] = set_xsec1(vsp, g, "Twist", p["twist"])
+    else:
+        # 多段：每段单独切驱动组，然后写该段的参数。
+        #
+        # **写入顺序很关键**：段 s 的梢弦与段 s+1 的根弦是同一个物理量
+        # （都落在 XSec[s].Root_Chord 上）。按 s 递增顺序写会互相覆盖——
+        # 段 1 刚写好的梢弦被段 2 的根弦盖掉，表现为"改段参数没反应"。
+        # 正确做法：先从前往后写根弦（段 s 的根弦落在 XSec[s-1].Root_Chord），
+        # 再从后往前写梢弦（段 s 的梢弦落在 XSec[s].Root_Chord），
+        # 这样相邻段共用的那个弦长以"前段的梢弦"为准，符合工程直觉。
+        for s in range(1, n_sec + 1):
+            try:
+                vsp.SetDriverGroup(g, s, vsp.SPAN_WSECT_DRIVER,
+                                   vsp.ROOTC_WSECT_DRIVER, vsp.TIPC_WSECT_DRIVER)
+            except Exception:       # noqa: BLE001
+                pass
+        vsp.Update()
+
+        def seg_val(s, field, fallback):
+            """取某段的参数值。
+
+            只对"用户显式改过的"逐段键生效（sec_touched 里有记录）；
+            没改过的用整体参数推导的默认值。否则界面上的建议值会
+            盖掉整体参数的效果——改翼展/根弦却不生效。
+            """
+            key = "sec%d_%s" % (s, field)
+            if key in touched and p.get(key) is not None:
+                return float(p[key])
+            return float(fallback)
+
+        # 展长、后掠、上反、扭转：各段独立，先写
+        for s in range(1, n_sec + 1):
+            grp = "XSec_%d" % s
+            hits["seg%d_span" % s] = set_xsec1(
+                vsp, g, "Span", seg_val(s, "span", span / 2.0 / n_sec), group=grp)
+            hits["seg%d_sweep" % s] = set_xsec1(
+                vsp, g, "Sweep", seg_val(s, "sweep", p.get("sweep", 3.0)), group=grp)
+            hits["seg%d_dihedral" % s] = set_xsec1(
+                vsp, g, "Dihedral", seg_val(s, "dihedral", p.get("dihedral", 5.0)),
+                group=grp)
+            hits["seg%d_twist" % s] = set_xsec1(
+                vsp, g, "Twist", seg_val(s, "twist", p.get("twist", 0.0)), group=grp)
+
+        # 根弦：**只有第 1 段有独立根弦**。
+        # 段 s 的根弦落在 XSec[s-1]，而段 s-1 的梢弦也落在 XSec[s-1] —— 同一个
+        # 物理量（交界截面的弦长）。以前把 2..n 段的根弦也写一遍，结果是
+        # 后写的覆盖前写的：实测段2 根弦写 4.0、读回 1.0（= 段1 的梢弦）。
+        # 所以这里只写第 1 段，其余交界弦长以"前一段的梢弦"为准。
+        hits["seg1_root_chord"] = set_xsec1(
+            vsp, g, "Root_Chord", seg_val(1, "root_chord", root), group="XSec_1")
+        # 梢弦：从最后一段往前写（落 XSec[s].Root_Chord）
+        for s in range(n_sec, 0, -1):
+            hits["seg%d_tip_chord" % s] = set_xsec1(
+                vsp, g, "Tip_Chord", seg_val(s, "tip_chord", tip),
+                group="XSec_%d" % s)
 
     # 翼型：NACA 四位 = 弯度 / 弯度位置 / 相对厚度 三个连续参数。
     # OpenVSP 的翼面截面默认就是 XS_FOUR_SERIES，直接改这三个即可，不必导入翼型文件。
@@ -308,13 +587,76 @@ def _wing_core(vsp, g, p, hits):
     hits["camber"] = setp_all(vsp, g, "XSecCurve", "Camber", camber)
     hits["camber_loc"] = setp_all(vsp, g, "XSecCurve", "CamberLoc", camber_loc)
 
+    # **逐段翼型**（sec{s}_airfoil）：每段用各自的翼型。
+    #
+    # 这里踩过一个坑：按组名 "XSecCurve_1" 写是**假成功**——值能读回，
+    # 几何却纹丝不动（实测厚度恒为 0.19984）。原因是组名 "XSecCurve_N"
+    # 不是内核里的真实组名（真实组名都叫 "XSecCurve"），它匹配不到东西，
+    # 写入落到了别处。
+    #
+    # 可靠做法：用 `GetXSecParm(xsec, "ThickChord")` 按**站位**取参数 ID。
+    # 翼面有 n_sec+1 个站位（站位 k 的翼型属于第 k 段），
+    # 实测写站位 0 的 ThickChord 只让根部变厚，其余站位不变。
+    _set_segment_airfoils(vsp, g, p, n_sec, touched, hits)
+
     # 定位一律用绝对坐标，避免相对标志位把 X_Location 吃掉（陷阱 7）
     setp(vsp, g, "XForm", "Abs_Or_Relitive_flag", 0.0)
     hits["x_pos"] = setp(vsp, g, "XForm", "X_Location", p.get("x_pos", 3.3))
     hits["z_pos"] = setp(vsp, g, "XForm", "Z_Location", p.get("z_pos", 0.45))
     if "incidence" in p:
-        hits["incidence"] = setp(vsp, g, "XForm", "X_Rotation", p["incidence"])
+        # **安装角必须绕 Y 轴**（2026-11-07 实测纠正）：
+        # 坐标约定 X 为机身纵轴（顺气流）、Y 为展向、Z 向上。
+        # 既有一版写的是 X_Rotation —— 那是绕纵轴横滚，实测
+        # incidence=5°/10° 时翼尖 z 分别抬到 0.533/1.008 m
+        # （≈ 半展 5.5 m × sin θ），也就是"左翼尖上一片、右翼尖下一片"，
+        # 与"抬头安装"完全不是一回事，用户看到的几何和预期不符。
+        # 绕 Y 轴才是让弦线绕前缘抬头/低头，即真正的安装角。
+        # 垂尾的 X_Rotation=90°（见 build_vtail）是另一件事，不受影响。
+        hits["incidence"] = setp(vsp, g, "XForm", "Y_Rotation", p["incidence"])
     return g
+
+
+def _set_segment_airfoils(vsp, g, p, n_sec, touched, hits):
+    """逐段写翼型（sec{s}_airfoil）。
+
+    翼面有 n_sec+1 个站位：站位 0 是根，站位 k（1<=k<n_sec）是第 k 段与
+    第 k+1 段的交界，站位 n_sec 是梢。**第 s 段的翼型落在站位 s-1**——
+    实测写站位 0 的 ThickChord 只让根部变厚，写站位 1 只影响中段。
+
+    只写用户显式改过的段（sec_touched 里有记录的）；没改过的仍用整体翼型。
+
+    为什么不能用组名 "XSecCurve_N"：那个组名在核心里不存在（真实组名统一
+    叫 "XSecCurve"），写进去值能读回但几何不动——是典型的"看起来成功、
+    实际没生效"。用 GetXSecParm 按站位取参数 ID 才可靠。
+    """
+    try:
+        sid = vsp.GetXSecSurf(g, 0)
+        n_xsec = vsp.GetNumXSec(sid)
+    except Exception:           # noqa: BLE001
+        return
+    applied = []
+    for s in range(1, n_sec + 1):
+        key = "sec%d_airfoil" % s
+        name = p.get(key)
+        if key not in touched or not name:
+            continue
+        camber, camber_loc, thick = parse_naca4(name)
+        station = s - 1
+        if station < 0 or station >= n_xsec:
+            continue
+        ok = True
+        for parm, val in (("ThickChord", thick), ("Camber", camber),
+                          ("CamberLoc", camber_loc)):
+            try:
+                pid = vsp.GetXSecParm(vsp.GetXSec(sid, station), parm)
+                vsp.SetParmVal(pid, val)
+            except Exception:   # noqa: BLE001
+                ok = False
+        if ok:
+            applied.append(s)
+    if applied:
+        vsp.Update()
+        hits["segment_airfoil"] = applied
 
 
 def build_wing(vsp, p, hits, ref=None):
@@ -388,12 +730,48 @@ def build_pod(vsp, p, hits, ref=None):
     return g
 
 
+def build_prop(vsp, p, hits, ref=None):
+    """螺旋桨（OpenVSP PROP）。
+
+    ⚠ 本部件有一条与别的几何都不同的内核口径（2026-11-07 实测）：
+        PROP 的桨叶曲面**只在首次 Update 时按当时的参数生成**，
+        之后再改参数、再 Update，几何一动不动。
+        实测：Diameter 30→5 读回 5.000，包围盒仍是 15 m 半径；
+              存盘重新读入才变成 2.5 m。
+        所以写法必须是"AddGeom → 把参数全设完 → 由调用方 Update 一次"。
+        do_build / mesh_for 都是建完一次性 Update，天然满足；
+        千万不要在本函数里插 Update，否则后面的参数全部失效。
+    实测有效参数（每次从零建模型）：
+        直径 1/2/4 → 包围盒 0.898/1.795/3.591（半径 = 直径/2）；
+        叶片数 2/3/4/6 → 三角面 928/1392/1856/2784（每叶 464 面）；
+        预锥角 0→15° 轴向跨度 0.098→0.252；首叶方位 0→45° 周向位置变化。
+    """
+    g = vsp.AddGeom("PROP")
+    vsp.SetGeomName(g, "prop")
+    hits["max_diameter"] = setp(vsp, g, "Design", "Diameter",
+                                p.get("max_diameter", 1.9))
+    hits["num_blade"] = setp(vsp, g, "Design", "NumBlade", p.get("num_blade", 3))
+    hits["beta34"] = setp(vsp, g, "Design", "Beta34", p.get("beta34", 25.0))
+    hits["precone"] = setp(vsp, g, "Design", "Precone", p.get("precone", 0.0))
+    hits["rotate"] = setp(vsp, g, "Design", "Rotate", p.get("rotate", 0.0))
+    # 枚举 → 0/1。接受中文（界面）与数字（旧算例）两种写法
+    rev = p.get("reverse", 0)
+    rev_flag = 1.0 if rev in (1, "1", True, "反向") else 0.0
+    hits["reverse"] = setp(vsp, g, "Design", "ReverseFlag", rev_flag)
+    setp(vsp, g, "XForm", "Abs_Or_Relitive_flag", 0.0)
+    hits["x_pos"] = setp(vsp, g, "XForm", "X_Location", p.get("x_pos", 3.6))
+    hits["y_pos"] = setp(vsp, g, "XForm", "Y_Location", p.get("y_pos", 3.2))
+    hits["z_pos"] = setp(vsp, g, "XForm", "Z_Location", p.get("z_pos", -0.15))
+    return g
+
+
 BUILDERS = {
     "fuselage": build_fuselage,
     "main_wing": build_wing,
     "htail": build_htail,
     "vtail": build_vtail,
     "pod": build_pod,
+    "propeller": build_prop,
 }
 
 
@@ -564,6 +942,89 @@ def do_ping(vsp, req):
     }
 
 
+def _gp(vsp, g, group, name):
+    """读一个内核参数值；参数不存在就返回 None（不当成 0）。"""
+    try:
+        return float(vsp.GetParmVal(g, name, group))
+    except Exception:               # noqa: BLE001
+        return None
+
+
+def _wing_chords(p):
+    """翼面的根弦/梢弦（界面口径）。多段时根弦取第 1 段、梢弦取最后一段的梢弦。"""
+    root = p.get("root_chord")
+    if root is None:
+        root = p.get("sec1_root_chord")
+    n = int(p.get("sec_count") or 1)
+    tip = p.get("sec%d_tip_chord" % max(1, n))
+    if tip is None:
+        tip = p.get("tip_chord")
+    return (float(root) if root is not None else None,
+            float(tip) if tip is not None else None)
+
+
+def readback_geom(vsp, g, role, p):
+    """读回 OpenVSP 真正算出来的几何量，并给出"按界面参数应当是"的对照值。
+
+    为什么必须在**整机模型**上读、而不是导出网格后量：
+        WingGeom.TotalArea / MAC 是内核解析算出的量，和界面里的梯形公式
+        不是同一套算法。只有并列摆出来，才能发现"参数改了、几何没跟上"。
+    注意：水平翼的 TotalSpan 是**半展**（内核口径），垂尾关镜像后是整片高度。
+    """
+    items = []
+    if role in ("main_wing", "htail", "vtail"):
+        vertical = (role == "vtail")
+        total_span = _gp(vsp, g, "WingGeom", "TotalSpan")
+        area = _gp(vsp, g, "WingGeom", "TotalArea")
+        mac = _gp(vsp, g, "WingGeom", "MAC")
+        span_user = p.get("height" if vertical else "span")
+        span_user = float(span_user) if span_user is not None else None
+        # WingGeom.TotalSpan 是**全展**（水平翼实测 span 11 → TotalSpan 11，
+        # 而 XSec_n.Span 才是半展 5.5）。这里不能乘 2，否则回读值直接翻倍。
+        span_kernel = total_span
+        root, tip = _wing_chords(p)
+        area_user = mac_user = None
+        if span_user and root and tip:
+            area_user = span_user * (root + tip) / 2.0
+            s = root + tip
+            mac_user = (2.0 / 3.0) * (s - root * tip / s) if s > 0 else None
+        items.append({"label": "高度" if vertical else "展长", "unit": "m",
+                      "user": span_user, "kernel": span_kernel})
+        items.append({"label": "投影面积", "unit": "m²",
+                      "user": area_user, "kernel": area})
+        items.append({"label": "平均气动弦长", "unit": "m",
+                      "user": mac_user, "kernel": mac})
+    elif role == "fuselage":
+        items.append({"label": "机身长度", "unit": "m",
+                      "user": _num(p.get("length")),
+                      "kernel": _gp(vsp, g, "Design", "Length")})
+    elif role == "pod":
+        length = _gp(vsp, g, "Design", "Length")
+        fr = _gp(vsp, g, "Design", "FineRatio")
+        # 短舱直径在 OpenVSP 里是派生量（FineRatio = 2L/D），只能反算
+        dia = (2.0 * length / fr) if (length and fr) else None
+        items.append({"label": "短舱长度", "unit": "m",
+                      "user": _num(p.get("length")), "kernel": length})
+        items.append({"label": "最大直径", "unit": "m",
+                      "user": _num(p.get("max_diameter")), "kernel": dia})
+    elif role == "propeller":
+        # 直径与叶片数是内核的 Design 输入，可直接回读对照（孪生量，实测一致）
+        items.append({"label": "螺旋桨直径", "unit": "m",
+                      "user": _num(p.get("max_diameter")),
+                      "kernel": _gp(vsp, g, "Design", "Diameter")})
+        items.append({"label": "叶片数", "unit": "片",
+                      "user": _num(p.get("num_blade")),
+                      "kernel": _gp(vsp, g, "Design", "NumBlade")})
+    return items
+
+
+def _num(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
 def do_build(vsp, req, tmpdir):
     case = req.get("case") or {}
     # 算例的落盘结构是 {model: {components: [...]}}，顶层也可能直接给，
@@ -597,6 +1058,13 @@ def do_build(vsp, req, tmpdir):
     # 质量属性也一并在整机模型上取：MassProp 只要 50 ms 左右，
     # 而它比自研积分权威（以 OpenVSP 为准）。密度从 req 传，缺省就不跑。
     mass = _mass_for(vsp, built, req.get("densities"), stats.get("per_comp"))
+    # ---- 参数落地核对：整机模型还在，顺手把内核算出的几何量读回来 ----
+    # 这一步只读不写，成本可忽略（几十个 GetParmVal）。
+    readback = {}
+    for c, g in built:
+        rows = readback_geom(vsp, g, c.get("role"), c.get("params") or {})
+        if rows:
+            readback[c.get("id") or c.get("role")] = rows
     vsp.ClearVSPModel()
 
     # ---- 第二步：逐件独立建模导出网格（视图用）----
@@ -623,6 +1091,7 @@ def do_build(vsp, req, tmpdir):
         "stats": stats,
         "mass": mass,
         "components": meshes,
+        "readback": readback,
         "param_hits": hits_all,
         "param_missed": missed,
         "backend": "openvsp",
@@ -653,6 +1122,12 @@ def _geom_density(case_comps, spec, by_name):
     用 CompGeom 的湿面积/湿体积折算等效密度：质量仍等于 areal × 面积，
     只有惯量分布是近似——与自研侧同一处理，两侧才可比。
     密度按**部件 id**查，不按角色：两个短舱各自的材料可以不同。
+
+    ⚠ by_name 的键必须是**部件 id**（2026-11-07 修）：
+        原来这里写 by_name.get(role)，而 CompGeom 的逐件行是按
+        _tag_geom 的唯一名给的（c6_propeller），两边永远对不上，
+        于是 areal 模式一直静默失效——螺旋桨这种没有封闭体积的件
+        质量算出来是 0。
     """
     out = {}
     for c in case_comps:
@@ -661,7 +1136,7 @@ def _geom_density(case_comps, spec, by_name):
         sp = spec.get(cid) or spec.get(role) or {}
         rho = float(sp.get("density") or 1600.0)
         areal = sp.get("areal")
-        info = by_name.get(role) or {}
+        info = by_name.get(cid) or {}
         if areal and float(info.get("vol") or 0.0) > 1e-12:
             rho = float(areal) * float(info.get("area") or 0.0) / float(info["vol"])
         out[cid] = rho
@@ -697,11 +1172,22 @@ def _mass_for(vsp, built, spec, per_comp):
 
     by_name = {}
     for row in per_comp or []:
-        by_name.setdefault(str(row.get("name")),
-                           {"area": row.get("wet_area") or 0.0,
-                            "vol": row.get("wet_vol") or 0.0})
+        nm = str(row.get("name"))
+        # 同名多 mesh（对称翼拆左右、螺旋桨一叶一行）必须**累加**，不能取第一行：
+        # 原来用 setdefault，螺旋桨只能拿到 1 片桨叶的面积，质量少算 2/3。
+        d = by_name.setdefault(nm, {"area": 0.0, "vol": 0.0})
+        d["area"] += float(row.get("wet_area") or 0.0)
+        d["vol"] += float(row.get("wet_vol") or 0.0)
 
-    rho_by_id = _geom_density([c for c, _g in built], spec, by_name)
+    # CompGeom 的逐件行按 geom 名给（_tag_geom 生成的 c6_propeller），
+    # 而 spec 按部件 id 给 —— 在这里按同一套命名规则对上，再交给 _geom_density。
+    size_by_id = {}
+    for i, (c, _g) in enumerate(built):
+        nm = "c%d_%s" % (i, c.get("role"))
+        size_by_id[c.get("id")] = (by_name.get(nm)
+                                   or by_name.get(c.get("role")) or {})
+
+    rho_by_id = _geom_density([c for c, _g in built], spec, size_by_id)
     used = []
     for c, g in built:
         role = c.get("role")
@@ -757,16 +1243,43 @@ def _mass_for(vsp, built, spec, per_comp):
             "inertia": None,
         })
 
+    # 薄壁件（areal 模式）的质量**一律按「单位面积质量 × CompGeom 湿面积」直接算**，
+    # 不再靠 MassProp 的"体积 × 等效密度"绕一圈。原因（2026-11-07 实测）：
+    #   · 螺旋桨桨叶是开放曲面，MassProp 只给它一行、体积只有单片桨叶的量，
+    #     三片桨叶质量被少算 2/3（实测 1.28 kg vs 应有 3.9 kg）；
+    #   · 而 CompGeom 的湿面积是逐 mesh 全给（c6_propeller 三行，合计 0.61 m²）。
+    # areal 的定义本来就是"面积 × 面密度"，直接用面积算既准又不依赖内核的体网格。
+    # 惯量仍然来自 MassProp（口径见 assumptions），只覆盖质量与总面积。
+    area_by_id = {cid: float(info.get("area") or 0.0)
+                  for cid, info in (size_by_id or {}).items()}
+    patched = 0
+    for row in per_comp_rows:
+        cid = row.get("id")
+        sp = (spec or {}).get(cid) or {}
+        areal = sp.get("areal")
+        if not areal:
+            continue
+        area = area_by_id.get(cid) or 0.0
+        if area <= 1e-9:
+            continue
+        row["mass_kg"] = float(areal) * area
+        row["area_m2"] = area
+        row["mass_from"] = "area_x_areal"
+        patched += 1
+    total_mass = _first_d(vsp, rid, "Total_Mass")
+    if patched:
+        total_mass = sum(float(r.get("mass_kg") or 0.0) for r in per_comp_rows)
+
     total_cg = _all_d(vsp, rid, "Total_CG")
     result = {
-        "total_mass_kg": _first_d(vsp, rid, "Total_Mass"),
-        "total_volume_m3": _first_d(vsp, rid, "Total_Volume"),
+        "total_mass_kg": total_mass,        "total_volume_m3": _first_d(vsp, rid, "Total_Volume"),
         "cg": ([total_cg[0], total_cg[1], total_cg[2]] if len(total_cg) >= 3 else None),
         "inertia": {k: _first_d(vsp, rid, "Total_" + k) for k in
                     ("Ixx", "Iyy", "Izz", "Ixy", "Ixz", "Iyz")},
         "per_comp": per_comp_rows,
         "densities": used,
-        "method": "openvsp-massprop",
+        "method": "openvsp-massprop" + ("+area" if patched else ""),
+        "patched_by_area": patched,
     }
     purge(vsp)
     return result

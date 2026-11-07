@@ -74,7 +74,7 @@ def run_all():
                     gaps.append(f"{role}.{s.key} 默认值越界")
             if not s.is_choice and s.unit == "" and not s.key.endswith("segments"):
                 # 比例类参数确实无量纲，这里只标出"既无单位又非比例"的可疑项
-                if s.key not in ("nose_ratio", "tail_ratio", "n_sections"):
+                if s.key not in ("nose_ratio", "tail_ratio"):
                     gaps.append(f"{role}.{s.key} 疑似缺单位")
     total_params = sum(len(v) for v in PARAM_SPECS.values())
     step(1, "参数元信息无空缺（中文名/单位/范围/说明/影响/分组）",
@@ -82,11 +82,16 @@ def run_all():
 
     # ---- 2 三类部件参数都真的影响几何
     base = eng.build_sync()["task"]["result"]["stats"]
-    eng.call("model.setParam", {"id": fus["id"], "key": "max_width", "value": 1.6})
+    # 「最大宽度」已删成内部常量（2026-11-07，实测改了整体几何不动），
+    # 这里改验**逐截面宽度**：只改中段截面，包围盒/湿面积必须跟着变。
+    fus_key = "sec2_width"
+    fus_w0 = float(fus.get("params", {}).get(fus_key, 1.15))
+    eng.call("model.setParam", {"id": fus["id"], "key": fus_key,
+                                "value": round(fus_w0 * 1.6, 3)})
     fus_stats = eng.build_sync()["task"]["result"]["stats"]
     fus_effect = fus_stats["envelope"]["span"] > base["envelope"]["span"] or \
         fus_stats["wet_area_m2"] != base["wet_area_m2"]
-    eng.call("model.setParam", {"id": fus["id"], "key": "max_width", "value": 1.15})
+    eng.call("model.setParam", {"id": fus["id"], "key": fus_key, "value": fus_w0})
 
     eng.call("model.setParam", {"id": wing["id"], "key": "sweep", "value": 15.0})
     wing_stats = eng.build_sync()["task"]["result"]["stats"]
@@ -272,6 +277,39 @@ def run_all():
          and allowed and not offenders,
          f"只读态拦截 {denied.get('error', {}).get('code')}，越界文件 {offenders or '无'}",
          {"ro": ro_state.status, "no_license_allowed": allowed})
+
+    # ---- 16 父子级：设父级 / 子件跟随 / 成环拒绝 / 同级独立
+    state = eng.call("model.state")["result"]
+    wing_id = next(c for c in state["components"] if c["role"] == "main_wing")["id"]
+    fus_id = next(c for c in state["components"] if c["role"] == "fuselage")["id"]
+    wing_x0 = next(c for c in state["components"] if c["id"] == wing_id)["params"]["x_pos"]
+    kid = eng.call("model.add", {"role": "pod", "parent": wing_id})["result"]["id"]
+    state = eng.call("model.state")["result"]
+    kid0 = next(c for c in state["components"] if c["id"] == kid)
+    # 同级部件（主翼与平尾）互不相关：平尾必须没有父件、也没有相对位置
+    htail = next(c for c in state["components"] if c["role"] == "htail")
+    wing = next(c for c in state["components"] if c["id"] == wing_id)
+    siblings_free = (htail["parent"] != wing_id) and wing["parent"] != htail["id"]
+    rel_ok = kid0["rel_pos"] is not None
+    # 父件前移 1 m → 子件跟随，且相对位置不变
+    eng.call("model.setParam", {"id": wing_id, "key": "x_pos", "value": wing_x0 + 1.0})
+    state = eng.call("model.state")["result"]
+    kid1 = next(c for c in state["components"] if c["id"] == kid)
+    follow = abs(kid1["params"]["x_pos"] - (kid0["params"]["x_pos"] + 1.0)) < 1e-6
+    rel_keep = kid1["rel_pos"] == kid0["rel_pos"]
+    # 成环必须被拒
+    cyc = eng.call("model.setParent", {"id": wing_id, "parent": kid})
+    # 解除父级
+    eng.call("model.setParent", {"id": kid, "parent": ""})
+    state = eng.call("model.state")["result"]
+    detached = next(c for c in state["components"] if c["id"] == kid)["rel_pos"] is None
+    step(16, "父子级：设父级/子件跟随/相对位置保持/成环拒绝/同级相互独立",
+         siblings_free and rel_ok and follow and rel_keep
+         and (not cyc["ok"]) and detached,
+         f"子件 x {kid0['params']['x_pos']}→{kid1['params']['x_pos']}，"
+         f"相对 {kid0['rel_pos']}，成环拒绝={not cyc['ok']}",
+         {"rel": kid0["rel_pos"], "siblings_free": siblings_free,
+          "cycle": cyc.get("error", {}).get("code")})
 
     ok_all = all(x["ok"] for x in results)
     out = {"summary": {
