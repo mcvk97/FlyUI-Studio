@@ -254,6 +254,32 @@ def cmd_model_duplicate(ctx, id):
     return {"id": comp.id, "revision": ctx.revision}
 
 
+@command("model.setQuality", summary="设置网格密度档位（影响分析精度与预览面数）",
+         params={"level": Param(str, required=True,
+                                choices=["draft", "standard", "fine"],
+                                desc="draft=草稿 / standard=标准（原生默认）/ fine=精细")},
+         returns={"level": str},
+         errors=["E_PARAM_RANGE"],
+         feature="model_edit", mutates=False)
+def cmd_model_set_quality(ctx, level):
+    """网格密度：**不是纯显示参数**。
+
+    Tess_U/Tess_W 同时决定 CompGeom 的湿面积/体积、MassProp 的离散精度
+    以及 VSPAERO 用的面网格（实测机身原生默认档体积比收敛值小 2.6%）。
+    所以它按"分析参数"对待：改了要重建，重建后面积/质量会跟着变。
+    standard = 完全不碰 Tess，保证默认算例与历史结果一致。
+    """
+    _ensure_ctx(ctx)
+    if level not in ("draft", "standard", "fine"):
+        raise CommandError("未知的网格档位：%s" % level, code="E_PARAM_RANGE",
+                           detail={"level": level}, fix="可选 draft / standard / fine")
+    ctx.config["render_quality"] = level
+    label = {"draft": "草稿（8×12）", "standard": "标准（原生默认）",
+             "fine": "精细（24×48）"}[level]
+    ctx.log("info", "网格密度设为：%s" % label)
+    return {"level": level}
+
+
 @command("model.setParent", summary="设置或解除父部件",
          params={"id": Param(str, required=True, desc="部件 id"),
                  "parent": Param(str, required=False, default="",
@@ -368,12 +394,56 @@ def cmd_model_remove_section(ctx, id, index):
     return r
 
 
+@command("model.sectionSettings", summary="取某个截面的可复制设置",
+         params={
+             "id": Param(str, required=True, desc="部件 id"),
+             "index": Param(int, required=True, desc="截面序号（机身 0=机头，N+1=机尾）"),
+         },
+         returns={"id": str, "role": str, "index": int, "count": int, "fields": dict},
+         errors=["E_PARAM_UNKNOWN", "E_COMPONENT_NOT_FOUND"],
+         feature="model_edit", mutates=False)
+def cmd_model_section_settings(ctx, id, index):
+    """只读：把某个截面的形状/翼型与尺寸取出来，给"复制设置"用。"""
+    _ensure_ctx(ctx)
+    return ctx.case.section_settings(id, index)
+
+
+@command("model.applySection", summary="把一份截面设置粘贴到当前截面",
+         params={
+             "id": Param(str, required=True, desc="部件 id"),
+             "index": Param(int, required=True, desc="目标截面序号"),
+             # type=None = 原样传递。Param 的 coerce 对未知类型会 str()，
+             # 用 dict 会把字段表变成字符串（实测 'str' has no attribute 'items'）。
+             "fields": Param(None, required=True,
+                             desc="要写入的字段（来自 sectionSettings 的 fields）"),
+         },
+         returns={"id": str, "index": int, "applied": list, "revision": int},
+         errors=["E_PARAM_RANGE", "E_PARAM_UNKNOWN"],
+         feature="model_edit", mutates=True)
+def cmd_model_apply_section(ctx, id, index, fields):
+    """把剪贴板里的截面设置**只写到这一个截面**。
+
+    与 model.copySection 的区别：那个一次改一片（默认其余全部），
+    这个是用户自己切到目标截面、点"粘贴设置"才动，作用范围就是当前截面。
+    """
+    _ensure_ctx(ctx)
+    r = ctx.case.apply_section_settings(id, index, fields)
+    ctx.bump_revision()
+    r["revision"] = ctx.revision
+    ctx.emit("model.changed", {"reason": "apply_section", "revision": ctx.revision,
+                               "id": id, "index": index})
+    ctx.log("info", "截面设置已粘贴到第 %s 个截面" % r["index"])
+    return r
+
+
 @command("model.copySection", summary="把一个截面的设置复制到其它截面",
          params={
              "id": Param(str, required=True, desc="部件 id"),
              "index": Param(int, required=True, desc="源截面序号（1 起）"),
              "targets": Param(list, required=False, default=None,
-                              desc="目标截面序号列表；留空表示复制到其余全部"),
+                              desc="目标截面序号列表；留空表示复制到其余全部。"
+                                   "界面的「粘贴设置」不走这里（用 model.applySection，"
+                                   "只改当前截面），全量分支只留给脚本调用"),
          },
          returns={"id": str, "from": int, "copied": list, "revision": int},
          errors=["E_PARAM_RANGE", "E_PARAM_UNKNOWN"],
@@ -497,7 +567,10 @@ def _build_worker(ctx, progress):
     backend = (ctx.config or {}).get("geometry_backend")
     if backend is not None:
         progress(30, "生成网格（%s）" % backend.name)
-        meshes, stats = backend.build(ctx.case)
+        # 网格密度档位（显示区设置）：**只影响预览网格面数**，不参与分析。
+        # 整机模型（CompGeom/MassProp/VSPAERO 的输入）始终用 OpenVSP 原生密度。
+        quality = (ctx.config or {}).get("render_quality") or "standard"
+        meshes, stats = backend.build(ctx.case, quality=quality)
     else:
         from core.geometry.build import build_case
         progress(30, "生成网格")

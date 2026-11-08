@@ -238,7 +238,9 @@ def main():
           rev_ok and abs(y2 - 8.0) < 1e-6, f"重做后 y_pos={y2}")
 
     # ---------- 10 分组折叠 ----------
-    grp = win.params._groups.get("平面形状")
+    # 分组已统一为「位置 / 总体参数」两类（2026-11-08），取第一个存在的组
+    grp = (win.params._groups.get("总体参数")
+           or win.params._groups.get("位置"))
     grp.btn.click()
     pump(app, 0.1)
     collapsed = not grp.body.isVisible()
@@ -258,6 +260,19 @@ def main():
     want = (spec.get("impact") or spec["desc"])[:8]
     check("聚焦参数显示该参数的影响提示", bool(want) and want in hint,
           f"期望含“{want}”，实际“{hint[:26]}”")
+
+    # ---------- 12 树下方显示区（2026-11-08） ----------
+    win.cmb_disp.setCurrentIndex(1)
+    pump(app, 0.25)
+    wire = win.viewport.display_mode() == "wireframe"
+    band_wire = getattr(win.preview_band, "_display_mode", None) == "wireframe"
+    win.cmb_disp.setCurrentIndex(0)
+    pump(app, 0.2)
+    back = win.viewport.display_mode() == "surface"
+    quality_items = [win.cmb_quality.itemText(i) for i in range(win.cmb_quality.count())]
+    check("部件树下方显示区：实体/线框切换（含预览带）+ 网格档位三项",
+          wire and band_wire and back and quality_items == ["草稿", "标准", "精细"],
+          f"线框={wire} 预览带跟随={band_wire} 切回={back} 档位={quality_items}")
 
     shot(win, "m2_04_参数面板.png")
 

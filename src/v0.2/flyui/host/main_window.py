@@ -10,7 +10,7 @@ import time
 
 from PySide6.QtCore import Qt, QTimer, QSize
 from PySide6.QtGui import QAction, QActionGroup, QColor, QKeySequence, QShortcut
-from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QSizePolicy,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QSizePolicy,
                                QInputDialog, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
                                QProgressBar, QPushButton, QPlainTextEdit, QSplitter, QStackedWidget,
                                QTextEdit, QToolBar, QToolButton,
@@ -82,6 +82,8 @@ class MainWindow(QMainWindow):
         self._issues = []            # 最近一次粗判结果
         # 部件剪贴板：只存 id，粘贴时走 model.duplicate（副本参数独立、同父级）
         self._clip_id = None
+        self._display_mode = "surface"      # 与「显示」区的下拉保持一致
+        self._sec_clip = None               # 截面设置剪贴板（复制/粘贴用）
 
         self._build_ui(enable_3d)
         self._wire()
@@ -392,6 +394,56 @@ class MainWindow(QMainWindow):
         self.lst_visible.setMaximumHeight(160)
         lay.addWidget(self.lst_visible)
 
+        # ---- 显示控制（2026-11-08 用户要求放在部件树下方）----
+        # 显示模式 / 边界线 / 名称标注属于纯显示；网格密度不是——它同时影响
+        # CompGeom/MassProp/VSPAERO 的离散精度，所以放在这里但文案写清楚。
+        box = QWidget()
+        bl = QVBoxLayout(box)
+        bl.setContentsMargins(0, 6, 0, 0)
+        bl.setSpacing(5)
+
+        # 一行一个控件：左栏只有 218 px，把「显示 下拉 勾选 勾选」挤在一行
+        # 会直接压字（实测下拉右缘 116 > 勾选框左缘 103）。
+        row1 = QHBoxLayout()
+        row1.setSpacing(6)
+        cap1 = QLabel("显示模式")
+        cap1.setFixedWidth(56)
+        row1.addWidget(cap1)
+        self.cmb_disp = NoWheelComboBox()
+        self.cmb_disp.addItems(["实体曲面", "线框"])
+        self.cmb_disp.setToolTip("预览的绘制方式（实体曲面 / 线框）")
+        row1.addWidget(self.cmb_disp, 1)
+        bl.addLayout(row1)
+
+        row2 = QHBoxLayout()
+        row2.setSpacing(6)
+        pad = QLabel("")
+        pad.setFixedWidth(56)
+        row2.addWidget(pad)
+        self.chk_edges = QCheckBox("部件边界线")
+        self.chk_edges.setToolTip("显示部件特征边（线框模式下自动不叠）")
+        self.chk_labels = QCheckBox("部件名称")
+        self.chk_labels.setToolTip("在部件上方标注名称")
+        row2.addWidget(self.chk_edges)
+        row2.addWidget(self.chk_labels)
+        row2.addStretch(1)
+        bl.addLayout(row2)
+
+        row3 = QHBoxLayout()
+        row3.setSpacing(6)
+        cap3 = QLabel("网格密度")
+        cap3.setFixedWidth(56)
+        row3.addWidget(cap3)
+        self.cmb_quality = NoWheelComboBox()
+        self.cmb_quality.addItems(["草稿", "标准", "精细"])
+        self.cmb_quality.setCurrentIndex(1)
+        self.cmb_quality.setToolTip(
+            "网格密度：只影响预览网格的面数（标准 = OpenVSP 原生密度）。\n"
+            "面积、体积、质量与气动分析始终按原生密度计算，不受此项影响。")
+        row3.addWidget(self.cmb_quality, 1)
+        bl.addLayout(row3)
+        lay.addWidget(box)
+
         row.addWidget(w, 1)
         return holder
 
@@ -488,12 +540,15 @@ class MainWindow(QMainWindow):
         self.act_axes.toggled.connect(lambda v: self.viewport.set_axes(v))
         self.act_edges.toggled.connect(lambda v: self.viewport.set_edges_visible(v))
         self.act_labels.toggled.connect(lambda v: self.viewport.set_labels_visible(v))
-        self.act_surface.triggered.connect(
-            lambda: self.viewport.set_display_mode("surface"))
-        self.act_wire.triggered.connect(
-            lambda: self.viewport.set_display_mode("wireframe"))
+        self.act_surface.triggered.connect(lambda: self.cmb_disp.setCurrentIndex(0))
+        self.act_wire.triggered.connect(lambda: self.cmb_disp.setCurrentIndex(1))
         # 视口里点选部件 → 树上跟着选中（双向联动：树→视口是底色高亮）
         self.viewport.partPicked.connect(self._on_part_picked)
+        # 显示区控件（树下方）——与「视图」菜单里的同名动作保持同步
+        self.cmb_disp.currentIndexChanged.connect(self._on_display_mode)
+        self.chk_edges.toggled.connect(self._on_edges_toggled)
+        self.chk_labels.toggled.connect(self._on_labels_toggled)
+        self.cmb_quality.currentIndexChanged.connect(self._on_quality_changed)
         self.act_about.triggered.connect(self._about)
         self.act_cmds.triggered.connect(self._show_commands)
         self.act_undo.triggered.connect(self._undo)
@@ -525,6 +580,10 @@ class MainWindow(QMainWindow):
         self.data.issueActivated.connect(self._goto_component)
         self.bridge.event.connect(self._on_event)
         self.viewport.failed.connect(lambda m: self._status(m, theme.ERR))
+        # QAction 的 checked 初值不会触发 toggled（Qt 只在状态"变化"时发信号），
+        # 所以「显示坐标轴」菜单是勾着的、场景里却一根轴都没有（2026-11-08 实测）。
+        # 必须等事件循环起来后主动应用一次。
+        QTimer.singleShot(0, self._apply_view_toggles)
         self.rail.changed.connect(self._on_function)
         self._set_function(self.rail.current())
 
@@ -817,13 +876,42 @@ class MainWindow(QMainWindow):
             r = self._call("model.removeSection",
                            {"id": cid, "index": int(payload["index"])})
         elif action == "copy":
-            r = self._call("model.copySection",
-                           {"id": cid, "index": int(payload["index"])})
+            # 只"取"不"改"：把本截面的设置放进剪贴板，模型一点不动。
+            # 原来是 model.copySection（targets 留空 = 应用到其余全部），
+            # 点一下整片截面就都被改了 —— 用户明确要求不要这样（2026-11-08）。
+            got = self._call("model.sectionSettings",
+                             {"id": cid, "index": int(payload["index"])})
+            if not got:
+                return
+            self._sec_clip = {"role": got["role"],
+                              "index": got["index"],
+                              "fields": got["fields"]}
+            if self.params._sec_editor is not None:
+                self.params._sec_editor.set_paste_enabled(True)
+            self._status("已复制第 %d 个截面的设置 —— 切到目标截面点「粘贴」"
+                         % got["index"], theme.ACCENT)
+            return
+        elif action == "paste":
+            clip = self._sec_clip
+            if not clip:
+                self._status("剪贴板里还没有截面设置，先点「复制」", theme.WARN)
+                return
+            comp = next((c for c in self.call_state()["components"]
+                         if c["id"] == cid), None)
+            if comp is not None and comp["role"] != clip["role"]:
+                self._status("只能粘贴到同类部件（%s → %s 字段对不上）"
+                             % (clip["role"], comp["role"]), theme.WARN)
+                return
+            r = self._call("model.applySection",
+                           {"id": cid, "index": int(payload["index"]),
+                            "fields": clip["fields"]})
         else:
             return
         if not r:
             self._refresh_params()
             return
+        if action == "paste":
+            self._status("设置已粘贴到当前截面（其它截面不受影响）", theme.ACCENT)
         self._refresh_all()
         self._refresh_edit_actions()
         self._build()
@@ -1243,6 +1331,44 @@ class MainWindow(QMainWindow):
         if cid:
             self._select_id(cid)
 
+    def _apply_view_toggles(self):
+        """把菜单里的初始勾选状态真正应用给视口（只做一次）。"""
+        self.viewport.set_grid(self.act_grid.isChecked())
+        self.viewport.set_axes(self.act_axes.isChecked())
+        self.viewport.set_edges_visible(self.act_edges.isChecked())
+        self.viewport.set_labels_visible(self.act_labels.isChecked())
+
+    # ---------- 显示控制（部件树下方，2026-11-08） ----------
+
+    def _on_display_mode(self, idx):
+        """实体/线框：主视口 + 部件预览带 + 所有已开的独立预览一起切。"""
+        mode = "wireframe" if idx == 1 else "surface"
+        self._display_mode = mode
+        self.viewport.set_display_mode(mode)
+        self.preview_band.set_display_mode(mode)
+        for pv in (self._previews or {}).values():
+            vp = getattr(pv, "viewport", None)
+            if vp is not None:
+                vp.set_display_mode(mode)
+        (self.act_wire if idx == 1 else self.act_surface).setChecked(True)
+
+    def _on_edges_toggled(self, on):
+        self.act_edges.setChecked(bool(on))
+        self.viewport.set_edges_visible(on)
+
+    def _on_labels_toggled(self, on):
+        self.act_labels.setChecked(bool(on))
+        self.viewport.set_labels_visible(on)
+
+    def _on_quality_changed(self, idx):
+        """网格密度：会改变 CompGeom/质量的离散结果，所以要重建。"""
+        level = ("draft", "standard", "fine")[max(0, min(2, int(idx)))]
+        r = self._call("model.setQuality", {"level": level})
+        if r:
+            self._build()
+            self._status("预览网格密度：%s（只影响预览面数）"
+                         % self.cmb_quality.currentText(), theme.ACCENT)
+
     def _copy_shortcut(self):
         """Ctrl+C：焦点在输入框里就让输入框自己复制文本。"""
         w = QApplication.focusWidget()
@@ -1312,6 +1438,11 @@ class MainWindow(QMainWindow):
                           role=ctx["role"])
         win.finished.connect(lambda _=0, k=cid: self._previews.pop(k, None))
         self._previews[cid] = win
+        # 新开的独立预览也要跟随「显示」区的当前模式，否则主视口是线框、
+        # 打开的单件预览却是实体，看着像是"设置没生效"
+        pv = getattr(win, "viewport", None)
+        if pv is not None and self._display_mode != "surface":
+            pv.set_display_mode(self._display_mode)
         return win
 
     def _part_ctx(self, cid):
@@ -1445,7 +1576,11 @@ class MainWindow(QMainWindow):
                     # 首次出图才自动适配视角；之后参数微调保留用户当前视角
                     ok = self.viewport.load_obj(res["mesh_path"], groups,
                                                 keep_view=self._view_primed)
-                    self._view_primed = True
+                    # 只有**真的把部件画出来**才算"已经出过图"。
+                    # 否则第一次加载失败（或部件为空）后，_view_primed 也会变 True，
+                    # 之后每次重建都保留那个"对着原点"的初始相机 ——
+                    # 表现就是"视口里只有坐标轴、看不到飞机"（2026-11-08 用户反馈）。
+                    self._view_primed = bool(ok and groups)
                     if not ok:
                         self._status("几何已生成，但视图加载失败", theme.WARN)
                     self._reload_previews()

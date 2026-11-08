@@ -47,7 +47,7 @@ def check(title, ok, detail=""):
 def _bare_viewport():
     """一个没有渲染窗口的视口实例：只保留逻辑所需的成员。"""
     from PySide6.QtWidgets import QApplication
-    from vtkmodules.vtkRenderingCore import vtkRenderer
+    from vtkmodules.vtkRenderingCore import vtkRenderer, vtkRenderWindow
     from host.viewport import MeshViewport
     from host import theme
 
@@ -55,7 +55,10 @@ def _bare_viewport():
     vp = MeshViewport.__new__(MeshViewport)     # 跳过 __init__，不建 GL 上下文
     vp._enabled = True
     vp._renderer = vtkRenderer()
-    vp._render_window = None
+    # 真的 render window：AddRenderer / SetNumberOfLayers 不需要 GL 上下文，
+    # 只有 Render() 才需要 —— 而 render() 已经被替换成空函数。
+    vp._render_window = vtkRenderWindow()
+    vp._render_window.AddRenderer(vp._renderer)
     vp._actors, vp._label_actors = {}, {}
     vp._display_mode, vp._edges_on, vp._labels_on = "surface", False, False
     vp._theme = theme.current_name()
@@ -63,8 +66,35 @@ def _bare_viewport():
     vp._section_from_mesh = False
     vp._single_part = False
     vp._issue_names, vp._highlight_name = {}, None
+    vp._label_overlay = _Recorder()
+    vp._overlay, vp._overlay_axes, vp._axes_on = None, None, False
     vp.render = lambda: None                    # 不触发 GL
     return vp
+
+
+class _Recorder:
+    """假的名称覆盖层：只记录调用，不依赖 GL（覆盖层本身是 Qt 画的）。"""
+
+    def __init__(self):
+        self.items, self.geo, self.shown = [], None, False
+
+    def set_items(self, items):
+        self.items = list(items or [])
+
+    def setGeometry(self, geo):        # noqa: N802  Qt 命名
+        self.geo = geo
+
+    def show(self):
+        self.shown = True
+
+    def hide(self):
+        self.shown = False
+
+    def raise_(self):
+        pass
+
+    def update(self):
+        pass
 
 
 def _box_actor(vp, name="机身", role="fuselage"):
@@ -111,22 +141,29 @@ def run():
           edges0 and on and hidden_in_wire and off,
           f"默认隐藏={edges0} 打开={on} 线框下隐藏={hidden_in_wire} 关闭={off}")
 
-    # ---- 3 名称标注 ----
+    # ---- 3 名称标注（Qt 覆盖层） ----
+    # vtkBillboardTextActor3D 只画 ASCII，中文一律空白，所以改成 Qt 覆盖层。
+    # 这里验"标签数据对不对、位置在包围盒顶部、关掉会清空"；
+    # 中文实际能不能画出来由 Qt 负责（不依赖 GL）。
     vp.set_labels_visible(True)
-    labels = list(vp._label_actors.values())
+    ov = vp._label_overlay
+    items = dict(ov.items)
     b = a.GetBounds()
-    pos = labels[0].GetPosition() if labels else None
-    text_ok = bool(labels) and labels[0].GetInput() == "机身"
-    cx = (b[0] + b[1]) / 2.0
-    pos_ok = bool(pos) and abs(pos[0] - cx) < 1e-6 and pos[2] > b[5]
-    vp.set_labels_visible(False)
-    cleared = len(vp._label_actors) == 0
-    check("名称标注：生成/文字/位置在包围盒顶部/可清除",
-          text_ok and pos_ok and cleared,
-          f"数量={len(labels)} 文字={labels[0].GetInput() if labels else None} "
-          f"x={round(pos[0], 2) if pos else None}（盒中心 {cx:.2f}）")
+    ok_name = items.get("机身") is not None and ov.shown
+    pos = items.get("机身")
+    # 标签应放在包围盒顶部中心附近（x 取中点、z 在顶面上方）
+    at_top = (pos is not None
+              and abs(pos[0] - (b[0] + b[1]) / 2.0) < 1e-6
+              and pos[2] >= b[5])
+    check("部件名称标注：标签集合正确、位置在包围盒顶部（Qt 覆盖层，支持中文）",
+          ok_name and at_top,
+          f"标签={list(items)} 位置={pos} 显示={ov.shown}")
 
-    # ---- 4 截面轮廓来自真实网格 ----
+    vp.set_labels_visible(False)
+    check("关掉名称标注后覆盖层清空并隐藏",
+          ov.items == [] and not ov.shown, f"items={ov.items} shown={ov.shown}")
+
+    # ---- 4    # ---- 4 截面轮廓来自真实网格 ----
     cut = vp._section_cut("机身", 1.0)
     n_pts = cut.GetNumberOfPoints() if cut is not None else 0
     vp._draw_section_cut(cut) if cut is not None else None
@@ -142,6 +179,44 @@ def run():
                               1.0, 0.0)
     check("无网格时按参数兜底画轮廓（不至于什么都不显示）",
           len(pts) > 8, f"兜底点数={len(pts)}")
+
+    # ---- 6 坐标轴角标（左下角、随动） ----
+    # 角标用独立 renderer（layer 1）。这里能真验：AddRenderer/SetNumberOfLayers
+    # 都不需要 GL，只有 Render() 需要，而 render() 已被替换成空函数。
+    vp.set_axes(True)
+    ov = getattr(vp, "_overlay", None)
+    built = ov is not None
+    n_rend = vp._render_window.GetRenderers().GetNumberOfItems()
+    check("左下角坐标轴角标能建出来（独立渲染层 layer 1）",
+          built and ov.GetLayer() == 1 and n_rend >= 2,
+          f"角标={built} layer={ov.GetLayer() if built else '-'} 渲染器数={n_rend}")
+
+    if built:
+        mc = vp._renderer.GetActiveCamera()
+        oc = ov.GetActiveCamera()
+        mc.SetFocalPoint(0, 0, 0)
+        mc.SetViewUp(0, 0, 1)
+        mc.SetPosition(10, 0, 0)
+        vp._sync_overlay_camera()
+        p1 = tuple(round(v, 2) for v in oc.GetPosition())
+        mc.SetPosition(0, 10, 0)
+        vp._sync_overlay_camera()
+        p2 = tuple(round(v, 2) for v in oc.GetPosition())
+        moved = sum(abs(a - b) for a, b in zip(p1, p2)) > 5.0
+        # 正交投影 + 固定平行尺度：模型再大，角标大小不变
+        scale_ok = abs(oc.GetParallelScale() - 0.72) < 1e-6
+        check("转视角时角标跟着转（朝向同步、大小不变）",
+              moved and scale_ok,
+              f"角标相机 {p1} → {p2}，平行尺度={oc.GetParallelScale()}")
+
+        vp.set_axes(False)
+        check("关掉后角标隐藏", vp._overlay_axes.GetVisibility() == 0, "")
+
+    # 世界原点那套大轴必须**不存在**：它会挡住模型（用户截图：屏幕中央全是轴）
+    check("主场景里没有世界原点大轴（只保留左下角角标）",
+          not hasattr(vp, "_axes") and not hasattr(vp, "_origin_ball")
+          and not hasattr(vp, "_scale_axes"),
+          f"主场景 actor 数={len(vp._actors)}")
 
     passed = sum(1 for r in _results if r["ok"])
     total = len(_results)

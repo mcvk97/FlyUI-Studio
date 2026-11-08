@@ -456,6 +456,34 @@ def build_fuselage(vsp, p, hits, ref=None):
         vsp.Update()
         hits["zoff"] = True
 
+    # ---- 机头/机尾端截面（2026-11-08）----
+    # 键名沿用 sec{n}_ 体系：机头 = sec0_*，机尾 = sec{sec_count+1}_*。
+    # 默认「点」= OpenVSP 原生尖头，不切形状，外形与以前完全一致。
+    # 实测切形状是**稳定生效**的（8 m 机身：尖头体积 33.566，
+    # 首尾切圆 D=0.5 → 34.851，切椭圆 0.6×0.9 → 35.245），
+    # 但端盖 CapU*Option 无论首尾是什么形状都量不出差异，所以不做端盖参数。
+    cap_hits = {}
+    count = int(p.get("sec_count", 0) or 0)
+    for cap_idx, pos, tag in ((0, 0, "nose"), (count + 1, n - 1, "tail")):
+        shape_name = p.get("sec%d_shape" % cap_idx) or "点"
+        code = shape_code(vsp, shape_name)
+        if code == vsp.XS_POINT:
+            continue                       # 已是尖点，OpenVSP 原生就是这样
+        try:
+            vsp.ChangeXSecShape(sid, pos, code)
+            vsp.Update()
+            # ChangeXSecShape 会重建整条蒙皮，sid/n 都要重新取
+            sid = vsp.GetXSecSurf(g, 0)
+            n = vsp.GetNumXSec(sid)
+            _write_fuselage_section(vsp, vsp.GetXSec(sid, pos), p, cap_idx,
+                                    shape_name, w * 0.5, h * 0.5)
+            cap_hits[tag] = True
+        except Exception:                  # noqa: BLE001  切不动就保持尖头
+            cap_hits[tag] = False
+    if cap_hits:
+        vsp.Update()
+        hits["cap_shape"] = all(cap_hits.values())
+
     return g
 
 
@@ -602,6 +630,15 @@ def _wing_core(vsp, g, p, hits):
     # 定位一律用绝对坐标，避免相对标志位把 X_Location 吃掉（陷阱 7）
     setp(vsp, g, "XForm", "Abs_Or_Relitive_flag", 0.0)
     hits["x_pos"] = setp(vsp, g, "XForm", "X_Location", p.get("x_pos", 3.3))
+    # 横向位置（2026-11-08 用户要求补上）。
+    # **坑**：对称件直接平移 Y 会让左右两半分开 —— OpenVSP 是先平移、再按
+    # 世界 y=0 镜像，实测 span=11、y_pos=2 时 Y 范围是 -7.5~7.5（中间裂 4 m 的缝）。
+    # 所以非 0 的 Y 只在"单侧翼"语义下成立：先关镜像，再平移。
+    y_val = float(p.get("y_pos", 0.0) or 0.0)
+    hits["y_pos"] = setp(vsp, g, "XForm", "Y_Location", y_val)
+    if abs(y_val) > 1e-9:
+        setp(vsp, g, "Sym", "Sym_Planar_Flag", 0.0)
+        hits["sym_off"] = True
     hits["z_pos"] = setp(vsp, g, "XForm", "Z_Location", p.get("z_pos", 0.45))
     if "incidence" in p:
         # **安装角必须绕 Y 轴**（2026-11-07 实测纠正）：
@@ -777,6 +814,34 @@ BUILDERS = {
 
 # ---------------------------------------------------------------- 清场与分析
 
+# 网格密度档位（2026-11-08 用户定：**只影响预览**）。
+# Tess_U/Tess_W 一旦写进整机模型，CompGeom 的湿面积/体积与 MassProp 的精度
+# 也会跟着漂（实测精细档机身质量 +4.3%），而 VSPAERO 用的也是同一份面网格。
+# 所以档位只在"逐件导出预览网格"那一步生效，整机分析模型一律用 OpenVSP 原生密度。
+# "标准"= 完全不碰 Tess，预览面数与历史一致。
+QUALITY_PRESETS = {
+    "draft": (8, 12),
+    "standard": None,
+    "fine": (24, 48),
+}
+
+
+def apply_quality(vsp, g, quality):
+    """按档位给某个 geom 写 Tess_U/Tess_W（**只用于预览网格**）。
+
+    必须在该 geom 首次 Update 之前调用——PROP 之外的类型虽然支持增量重建，
+    但 Tess 在 Update 前设定最稳妥。
+    """
+    tess = QUALITY_PRESETS.get(quality)
+    if not tess:
+        return False
+    u, w = tess
+    ok = True
+    for name, val in (("Tess_U", u), ("Tess_W", w)):
+        ok = setp(vsp, g, "Shape", name, val) and ok
+    return ok
+
+
 def purge(vsp):
     """删掉所有 MeshGeom（CompGeom/导出都会挂上去）。这是面积不漂的唯一前提。"""
     removed = 0
@@ -898,14 +963,16 @@ def bbox_of(points):
     return [min(xs), min(ys), min(zs), max(xs), max(ys), max(zs)]
 
 
-def mesh_for(vsp, role, params, tmpdir, hits, ref=None):
+def mesh_for(vsp, role, params, tmpdir, hits, ref=None, quality=None):
     """单独建一个部件并导出网格。分开建是为了让每件的坐标自成体系，
     同时也强制了一次清场（陷阱 1）。"""
     vsp.ClearVSPModel()
     builder = BUILDERS.get(role)
     if builder is None:
         return None
-    builder(vsp, params, hits, ref)
+    g = builder(vsp, params, hits, ref)
+    if quality:
+        apply_quality(vsp, g, quality)
     vsp.Update()
 
     stl = os.path.join(tmpdir, "%s.stl" % role)
@@ -1027,6 +1094,7 @@ def _num(v):
 
 def do_build(vsp, req, tmpdir):
     case = req.get("case") or {}
+    quality = req.get("quality") or "standard"
     # 算例的落盘结构是 {model: {components: [...]}}，顶层也可能直接给，
     # 两种都收——协议不该逼上层改数据模型。
     comps = case.get("components") or (case.get("model") or {}).get("components") or []
@@ -1050,6 +1118,8 @@ def do_build(vsp, req, tmpdir):
             continue
         hits = {}
         g = builder(vsp, c.get("params") or {}, hits, ref)
+        # **不在这里设 Tess**：整机模型是 CompGeom/MassProp/VSPAERO 的输入，
+        # 网格密度只允许影响预览（2026-11-08 用户定），分析一律用 OpenVSP 原生密度。
         _tag_geom(vsp, g, len(built), role)
         hits_all[c.get("id") or role] = hits
         built.append((c, g))
@@ -1072,7 +1142,8 @@ def do_build(vsp, req, tmpdir):
     for c, _g in built:
         role = c.get("role")
         hits = {}
-        m = mesh_for(vsp, role, c.get("params") or {}, tmpdir, hits, ref)
+        m = mesh_for(vsp, role, c.get("params") or {}, tmpdir, hits, ref,
+                     quality=quality)
         if m is None:
             continue
         m.update({"id": c.get("id"), "role": role, "name": c.get("name") or role,

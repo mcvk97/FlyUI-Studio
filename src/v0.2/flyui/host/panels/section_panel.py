@@ -28,7 +28,7 @@ from core.model.case import (FUSELAGE_COMMON_FIELDS, FUSELAGE_SECTION_SHAPES,
                              SEG_COUNT_SPEC, WING_SECTION_AIRFOILS,
                              WING_SECTION_FIELDS, shape_fields)
 from host import theme
-from host.widgets import ElidedLabel, NoWheelComboBox, NumericField, SliderField
+from host.widgets import ElidedLabel, NoWheelComboBox, NumericField
 
 # 归到「高级参数」里的机身字段：聚类 + 形状的高级项
 FUSELAGE_ADVANCED = {"fwd_cluster", "aft_cluster"}
@@ -70,14 +70,21 @@ class SectionEditor(QWidget):
         self.title = QLabel("截面编辑")
         head.addWidget(self.title)
         head.addStretch(1)
-        self.count = QLabel("")
+        # 数量口径对机身/翼面是同一件事：**不含两端**的中间截面数。
+        # 机身两端是机头/机尾的两个尖点，翼面两端是根部/梢部截面，
+        # 所以这里不再写"n 段 / n+1 个截面"那种换算，直接给数字。
+        self.count = QLabel("中间截面")
         head.addWidget(self.count)
-        self.fld_count = NumericField(1, 12, 3, decimals=0, step=1.0, is_int=True)
-        self.fld_count.setFixedWidth(84)
-        self.fld_count.setToolTip("截面总数（机身为中间截面数，不含首尾两个尖头点）")
+        self.fld_count = NumericField(0, 12, 3, decimals=0, step=1.0, is_int=True)
+        self.fld_count.setFixedWidth(46)
+        self.fld_count.setToolTip(
+            "两端之间再插几个截面。\n"
+            "机身：两端是机头/机尾（默认 3 个中间截面 = OpenVSP 原生）。\n"
+            "翼面：两端是根部/梢部截面，中间每加一个就把机翼多分一段，"
+            "每段可单独设展长、后掠、上反、扭转、安装角与翼型。")
         self.fld_count.valueChanged.connect(self._on_count)
         head.addWidget(self.fld_count)
-        self.lbl_count = QLabel("")
+        self.lbl_count = QLabel("个")
         head.addWidget(self.lbl_count)
         lay.addLayout(head)
 
@@ -99,22 +106,41 @@ class SectionEditor(QWidget):
         bar.setSpacing(6)
         self.btn_add = QToolButton()
         self.btn_add.setText("＋ 新增截面")
-        self.btn_add.setToolTip("在当前截面之后插入一个新截面（沿用本截面设置）")
+        self.btn_add.setToolTip(
+            "在当前段之后插入一个截面：机翼会因此多分成一段（每段可单独设参数）")
         self.btn_add.clicked.connect(lambda: self._act("insert"))
-        self.btn_copy = QToolButton()
-        self.btn_copy.setText("⧉ 复制设置")
-        self.btn_copy.setToolTip("把本截面的设置复制到其它截面")
-        self.btn_copy.clicked.connect(lambda: self._act("copy"))
         self.btn_del = QToolButton()
         self.btn_del.setText("× 删除截面")
         self.btn_del.setToolTip("删除本截面（至少保留 1 个）")
         self.btn_del.clicked.connect(lambda: self._act("remove"))
-        for b in (self.btn_add, self.btn_copy, self.btn_del):
+        for b in (self.btn_add, self.btn_del):
             b.setAutoRaise(True)
             b.setCursor(Qt.PointingHandCursor)
             bar.addWidget(b)
         bar.addStretch(1)
         lay.addLayout(bar)
+
+        # 复制/粘贴单独一行：这两个是"取"和"写"两步，不能合成一个按钮。
+        # 原来只有一个「复制设置」，点一下就把当前截面套到**其余全部**截面
+        # （model.copySection 的 targets 默认留空 = 全量），属于误伤式操作。
+        bar2 = QHBoxLayout()
+        bar2.setContentsMargins(0, 0, 0, 0)
+        bar2.setSpacing(6)
+        self.btn_copy = QToolButton()
+        self.btn_copy.setText("⧉ 复制设置")
+        self.btn_copy.setToolTip("只把本截面的设置放进剪贴板，不改模型")
+        self.btn_copy.clicked.connect(lambda: self._act("copy"))
+        self.btn_paste = QToolButton()
+        self.btn_paste.setText("⎘ 粘贴设置")
+        self.btn_paste.setToolTip("把剪贴板里的设置写到**当前这一个截面**，其它截面不动")
+        self.btn_paste.setEnabled(False)
+        self.btn_paste.clicked.connect(lambda: self._act("paste"))
+        for b in (self.btn_copy, self.btn_paste):
+            b.setAutoRaise(True)
+            b.setCursor(Qt.PointingHandCursor)
+            bar2.addWidget(b)
+        bar2.addStretch(1)
+        lay.addLayout(bar2)
 
         # --- 形状选择 ---
         self.type_row = QWidget()
@@ -232,33 +258,70 @@ class SectionEditor(QWidget):
             return 1
 
     def _rebuild_tabs(self, n):
+        """页签：机身 = 机头 + 中间各截面 + 机尾；翼面 = 各段。
+
+        机头/机尾用**逻辑索引 0 与 n+1**，参数键沿用 sec0_*/sec{n+1}_*——
+        这样校验、touched 标记、存档清理都不用新增机制（2026-11-08）。
+        """
         while self.tabs_row.count():
             item = self.tabs_row.takeAt(0)
             w = item.widget()
             if w is not None:
+                # deleteLater 只是**延后释放**：对象要等到事件循环处理
+                # DeferredDelete 才真正消失，而 Qt 的 processEvents() 默认
+                # 不处理它 —— 结果就是旧控件一直挂在父控件上、停在原位，
+                # 新参数块叠上去后看起来像"两套控件重叠"（2026-11-08 实测：
+                # 机身切到机翼后，面板里同时存在两套截面编辑器按钮）。
+                # 先 hide + 脱离父控件，界面立刻干净；deleteLater 照旧负责释放。
+                w.hide()
+                w.setParent(None)
                 w.deleteLater()
-        self._tabs = []
-        for i in range(1, n + 1):
+        self._tabs, self._tab_index = [], []
+        role = (self._comp or {}).get("role")
+        if role == "fuselage":
+            seq = [0] + list(range(1, n + 1)) + [n + 1]
+        else:
+            seq = list(range(1, n + 1))
+        for k in seq:
+            if k == 0:
+                label = "机头"
+            elif k == n + 1:
+                label = "机尾"
+            elif role != "fuselage":
+                label = "第 %d 段" % k
+            else:
+                label = "截面 %d" % k
             b = QToolButton()
-            b.setText("#%d" % (i - 1))
+            b.setText(label)
             b.setCheckable(True)
             b.setAutoRaise(True)
             b.setCursor(Qt.PointingHandCursor)
-            b.clicked.connect(lambda _c=False, k=i: self._select(k))
+            b.clicked.connect(lambda _c=False, idx=k: self._select(idx))
             self._style_tab(b)
             self.tabs_row.addWidget(b)
             self._tabs.append(b)
+            self._tab_index.append(k)
 
     def _select(self, index):
         self._index = index
         self._reload()
-        self.focusSection.emit(index - 1)
+        n = self._count(self._comp) if self._comp else 1
+        # 机头/机尾没有"第几个截面"的高亮位置，发 -1 让主窗口清掉截面环
+        self.focusSection.emit(index - 1 if 1 <= index <= n else -1)
 
     def _clear_lay(self, lay):
         while lay.count():
             item = lay.takeAt(0)
             w = item.widget()
             if w is not None:
+                # deleteLater 只是**延后释放**：对象要等到事件循环处理
+                # DeferredDelete 才真正消失，而 Qt 的 processEvents() 默认
+                # 不处理它 —— 结果就是旧控件一直挂在父控件上、停在原位，
+                # 新参数块叠上去后看起来像"两套控件重叠"（2026-11-08 实测：
+                # 机身切到机翼后，面板里同时存在两套截面编辑器按钮）。
+                # 先 hide + 脱离父控件，界面立刻干净；deleteLater 照旧负责释放。
+                w.hide()
+                w.setParent(None)
                 w.deleteLater()
 
     def _reload(self):
@@ -272,28 +335,42 @@ class SectionEditor(QWidget):
         is_wing = role != "fuselage"
         word = ROLE_UNIT_WORD.get(role, "截面")
 
-        for i, b in enumerate(self._tabs, 1):
-            b.setChecked(i == self._index)
+        # 截面数变了以后旧的"机尾"索引可能越界，统一归到 n+1
+        if self._index > n:
+            self._index = n + 1
+        for i, b in enumerate(self._tabs):
+            b.setChecked(getattr(self, "_tab_index", [])[i] == self._index)
 
-        # 标题：截面数（可直接改）
+        # 标题：中间截面数（可直接改）
+        # 翼面内部 sec_count 是"段数"，而中间截面数 = 段数 − 1
+        # （两端是根部/梢部截面，1 段就是只有根和梢、中间 0 个截面）。
+        # 翼面**不要"段数/中间截面数"这个数字**（2026-11-08 用户要求）：
+        # 截面由「＋新增截面 / ×删除截面」直接控制，数量是它们的自然结果，
+        # 多一个数字框只会让人以为"段数"是独立概念（用户原话：
+        # "机翼只有一段啊，哪来的多段，没有段数这个变量"）。
+        show_count = not is_wing
+        for w in (self.count, self.lbl_count, self.fld_count):
+            w.setVisible(show_count)
         spec = SEG_COUNT_SPEC.get(role)
         self.fld_count.blockSignals(True)
         if spec is not None:
             self.fld_count.setRange(spec.lo, spec.hi)
         self.fld_count.setValue(n, silent=True)
         self.fld_count.blockSignals(False)
-        self.count.setText("")
-        if is_wing:
-            # n 段 = n+1 个截面，把换算写出来，省得用户以为丢了一段
-            self.lbl_count.setText("%d 段 / %d 个截面" % (n, n + 1))
-        else:
-            self.lbl_count.setText("")
 
         if role == "fuselage":
-            self.meta.setText("第 %d 个%s（共 %d 个）" % (self._index, word, n))
+            if self._index == 0:
+                self.meta.setText("机头端截面 · 默认「点」= 尖头")
+            elif self._index == n + 1:
+                self.meta.setText("机尾端截面 · 默认「点」= 尖头")
+            else:
+                self.meta.setText("第 %d 个%s（共 %d 个）" % (self._index, word, n))
         else:
-            self.meta.setText("第 %d 段（共 %d 段 · 边界为第 %d、%d 个截面）"
-                              % (self._index, n, self._index, self._index + 1))
+            if n == 1:
+                self.meta.setText("第 1 段 · 根部截面 → 梢部截面（中间不插截面）")
+            else:
+                self.meta.setText("第 %d 段 / 共 %d 段 · 截面 %d → %d"
+                                  % (self._index, n, self._index, self._index + 1))
 
         # 形状下拉（翼面是翼型）
         choices = self._type_choices(role)
@@ -336,9 +413,14 @@ class SectionEditor(QWidget):
                 basic.append((f, cn, unit, lo, hi, desc))
             return basic, []
         basic, advanced = [], []
-        for f, cn, unit, lo, hi, desc in FUSELAGE_COMMON_FIELDS:
-            item = (f, cn, unit, lo, hi, desc)
-            (advanced if f in FUSELAGE_ADVANCED else basic).append(item)
+        # 机头/机尾只有"形状 + 该形状的尺寸"，没有站位占比/偏心/聚类
+        # （那些是中间截面之间的事）
+        n = self._count(self._comp) if self._comp else 1
+        is_cap = self._index == 0 or self._index > n
+        if not is_cap:
+            for f, cn, unit, lo, hi, desc in FUSELAGE_COMMON_FIELDS:
+                item = (f, cn, unit, lo, hi, desc)
+                (advanced if f in FUSELAGE_ADVANCED else basic).append(item)
         for f, cn, unit, lo, hi, desc, adv in shape_fields(shape):
             item = (f, cn, unit, lo, hi, desc)
             (advanced if adv else basic).append(item)
@@ -352,14 +434,16 @@ class SectionEditor(QWidget):
             return
         row = _FieldRow(cn, desc, unit)
         is_int = f in _INT_FIELDS
-        ed = SliderField(lo, hi, val,
-                         decimals=0 if is_int else (2 if hi - lo < 5 else 1),
-                         step=1.0 if is_int else (0.05 if hi - lo < 5 else 0.1),
-                         unit=unit, is_int=is_int)
+        # 截面字段**不用滑块**（2026-11-08 用户要求）：一个截面动辄七八个字段，
+        # 每条都带滑块会把面板拉成两屏，而且截面值多是精确数值不是"拖着手感调"。
+        # 只留数字框 + 左右步进箭头。
+        ed = NumericField(lo, hi, val,
+                          decimals=0 if is_int else (2 if hi - lo < 5 else 1),
+                          step=1.0 if is_int else (0.05 if hi - lo < 5 else 0.1),
+                          unit=unit, is_int=is_int)
         ed.setToolTip("%s\n范围：%s ~ %s%s" % (desc, lo, hi,
                                              (" " + unit) if unit else ""))
         ed.valueChanged.connect(lambda v, k=full: self._on_edit(k, v))
-        ed.sliderReleased.connect(lambda v, k=full: self._on_edit(k, v))
         row.set_control(ed)
         lay.addWidget(row)
         self._editors[full] = ed
@@ -408,6 +492,7 @@ class SectionEditor(QWidget):
     def _on_count(self, v):
         if self._updating or not self._comp:
             return
+        # 只有机身有数量框（翼面靠 ＋/× 按钮增删截面）
         self._on_edit("sec_count", int(v))
 
     def _on_edit(self, key, value):
@@ -422,8 +507,13 @@ class SectionEditor(QWidget):
             self.action.emit("insert", self._comp["id"], {"after": self._index})
         elif action == "remove":
             self.action.emit("remove", self._comp["id"], {"index": self._index})
-        elif action == "copy":
-            self.action.emit("copy", self._comp["id"], {"index": self._index})
+        elif action in ("copy", "paste"):
+            self.action.emit(action, self._comp["id"], {"index": self._index})
+
+    def set_paste_enabled(self, on):
+        """剪贴板里有没有内容 —— 没有就禁用「粘贴设置」，省得点了报错。"""
+        if hasattr(self, "btn_paste"):
+            self.btn_paste.setEnabled(bool(on))
 
     def sync_values(self, comp):
         """命令回成功后刷新读数（结构没变就不重建控件）。"""
@@ -431,9 +521,15 @@ class SectionEditor(QWidget):
             return
         self._comp = comp
         n = self._count(comp)
-        if n != len(self._tabs):
+        # 机身的页签是「机头 + n 个截面 + 机尾」共 n+2 个，不能拿 n 直接比，
+        # 否则每次 sync 都会误判"页签数变了"，把机头(0)/机尾(n+1)夹回中间截面
+        expected_tabs = n + 2 if comp.get("role") == "fuselage" else n
+        if expected_tabs != len(self._tabs):
             self._rebuild_tabs(n)
-            self._index = max(1, min(self._index, n))
+            if comp.get("role") == "fuselage" and self._index in (0, n + 1):
+                pass                     # 机头/机尾索引固定，不参与夹取
+            else:
+                self._index = max(1, min(self._index, n))
         params = comp.get("params") or {}
         shape = params.get(self._type_key(comp["role"], self._index))
         # 形状变了 → 字段集整个换一套，必须重建
@@ -442,7 +538,9 @@ class SectionEditor(QWidget):
             return
         self._updating = True
         try:
-            self.fld_count.setValue(n, silent=True)
+            # 翼面已经没有数量框了，只在机身时回填
+            if comp.get("role") == "fuselage":
+                self.fld_count.setValue(n, silent=True)
             for key, ed in self._editors.items():
                 v = params.get(key)
                 if v is None:
@@ -454,7 +552,7 @@ class SectionEditor(QWidget):
 
 
 class _FieldRow(QWidget):
-    """截面参数的一行：名称 + 说明 / 滑块 + 数值框。"""
+    """截面参数的一行：名称 + 说明 / 数值框（带步进箭头，不带滑块）。"""
 
     def __init__(self, name, desc, unit=""):
         super().__init__()

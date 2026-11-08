@@ -61,3 +61,6 @@ src/v0.2/flyui/shots/work*/
 /shots/
 src/v0.2/flyui/shots/
 src/v0.2/flyui/tools/probe_*_result.json
+
+# 运行期备份（2026-11-08）
+/case.json.bak

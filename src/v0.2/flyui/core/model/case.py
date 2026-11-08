@@ -83,111 +83,107 @@ class ParamSpec(NamedTuple):
 PARAM_SPECS = {
     "main_wing": [
         ParamSpec("span", "翼展", "m", 1.0, 80.0, 11.0,
-                  "左右翼尖之间的总距离", "平面形状",
+                  "左右翼尖之间的总距离", "总体参数",
                   "决定升力面积与展弦比；同时带动短舱展向位置按比例跟随"),
         ParamSpec("root_chord", "根弦长", "m", 0.1, 20.0, 1.60,
-                  "翼根处的前后长度", "平面形状",
+                  "翼根处的前后长度", "总体参数",
                   "与梢弦长共同决定机翼面积、平均气动弦长与尾翼力臂起算点"),
         ParamSpec("tip_chord", "梢弦长", "m", 0.05, 20.0, 0.90,
-                  "翼尖处的前后长度", "平面形状",
+                  "翼尖处的前后长度", "总体参数",
                   "影响梢根比与失速先从翼根还是翼尖开始"),
         ParamSpec("sweep", "后掠角", "deg", -30.0, 60.0, 3.0,
-                  "前缘向后倾斜的角度", "平面形状",
+                  "前缘向后倾斜的角度", "总体参数",
                   "影响气动中心前后位置，尾翼力臂需随之复核"),
         ParamSpec("twist", "扭转角", "deg", -10.0, 10.0, 0.0,
-                  "翼尖相对翼根的几何扭转", "平面形状",
+                  "翼尖相对翼根的几何扭转", "总体参数",
                   "改变展向升力分布，不改变外形尺寸"),
         ParamSpec("dihedral", "上反角", "deg", -10.0, 15.0, 5.0,
-                  "翼面向上抬起的角度", "安装",
+                  "翼面向上抬起的角度", "总体参数",
                   "影响横滚稳定性与翼尖离地高度，会改变整机总高"),
         ParamSpec("incidence", "安装角", "deg", -5.0, 10.0, 2.0,
-                  "相对机身基准线的安装角度", "安装",
+                  "相对机身基准线的安装角度", "总体参数",
                   "决定巡航时机身俯仰姿态，与平尾安装角需配套"),
         ParamSpec("airfoil", "翼型", "", 0, 0, "NACA 2412",
-                  "内置 NACA 四位翼型库", "翼型与网格",
+                  "内置 NACA 四位翼型库", "总体参数",
                   "改变厚度与弯度：厚度影响内部容积，弯度影响零升力矩",
                   kind="choice",
                   choices=("NACA 0012", "NACA 2412", "NACA 4412", "NACA 2415")),
-        ParamSpec("x_pos", "纵向位置", "m", 0.0, 40.0, 3.30,
-                  "翼根前缘距机头顶点的距离", "安装",
+        ParamSpec("x_pos", "X 位置（纵向）", "m", 0.0, 40.0, 3.30,
+                  "翼根前缘距机头顶点的距离", "位置",
                   "机长变化时按比例跟随；改它等于整体前后移动机翼"),
-        ParamSpec("z_pos", "垂向位置", "m", -2.0, 3.0, -0.35,
-                  "翼根高度（相对基准线）", "安装",
+        ParamSpec("y_pos", "Y 位置（横向）", "m", -20.0, 20.0, 0.0,
+                  "整片机翼相对机身中心线的横向偏移", "位置",
+                  "对称布局恒为 0（左右各一、以机身中心线镜像）；"
+                  "给非 0 值会自动改为单侧翼并整体平移"),
+        ParamSpec("z_pos", "Z 位置（垂向）", "m", -2.0, 3.0, -0.35,
+                  "翼根高度（相对基准线）", "位置",
                   "决定上单翼 / 中单翼 / 下单翼，影响短舱离地间隙"),
-        ParamSpec("spar_segments", "展向分段数", "", 2, 40, 12,
-                  "影响网格密度与渲染质量", "翼型与网格",
-                  "只改面数与耗时，不改外形"),
-        ParamSpec("chord_segments", "弦向分段数", "", 2, 20, 6,
-                  "影响网格密度与渲染质量", "翼型与网格",
-                  "只改面数与耗时，不改外形"),
     ],
     "htail": [
         ParamSpec("span", "翼展", "m", 0.5, 20.0, 4.10,
-                  "平尾左右翼尖间距", "平面形状",
+                  "平尾左右翼尖间距", "总体参数",
                   "决定纵向静稳定裕度，与尾容量相关"),
         ParamSpec("root_chord", "根弦长", "m", 0.1, 10.0, 1.10,
-                  "平尾根部弦长", "平面形状",
+                  "平尾根部弦长", "总体参数",
                   "与梢弦长共同决定平尾面积"),
         ParamSpec("tip_chord", "梢弦长", "m", 0.05, 10.0, 0.70,
-                  "平尾翼尖弦长", "平面形状",
+                  "平尾翼尖弦长", "总体参数",
                   "影响梢根比与尾翼失速特性"),
         ParamSpec("sweep", "后掠角", "deg", -10.0, 45.0, 8.0,
-                  "平尾前缘后掠", "平面形状",
+                  "平尾前缘后掠", "总体参数",
                   "影响平尾气动中心前后位置，进而改变力臂"),
         ParamSpec("dihedral", "上反角", "deg", -10.0, 10.0, 0.0,
-                  "平尾上反", "安装",
+                  "平尾上反", "总体参数",
                   "通常为 0；非零会带来轻微横航向耦合"),
         ParamSpec("incidence", "安装角", "deg", -6.0, 6.0, -1.0,
-                  "相对机身基准线", "安装",
+                  "相对机身基准线", "总体参数",
                   "与主翼安装角之差决定巡航配平所需的平尾偏度"),
-        ParamSpec("arm", "力臂长度", "m", 1.0, 20.0, 4.20,
-                  "平尾气动中心到机翼气动中心的水平距离", "安装",
+        ParamSpec("arm", "尾部力臂", "m", 1.0, 20.0, 4.20,
+                  "平尾气动中心到机翼气动中心的水平距离", "总体参数",
                   "机长变化时按比例跟随；力臂过长会把平尾推出机尾"),
-        ParamSpec("z_pos", "垂向位置", "m", -2.0, 3.0, 0.15,
-                  "平尾高度", "安装",
+        ParamSpec("y_pos", "Y 位置（横向）", "m", -20.0, 20.0, 0.0,
+                  "整片平尾相对机身中心线的横向偏移", "位置",
+                  "对称布局恒为 0；给非 0 值会自动改为单侧翼"),
+        ParamSpec("z_pos", "Z 位置（垂向）", "m", -2.0, 3.0, 0.15,
+                  "平尾高度", "总体参数",
                   "决定 T 尾 / 常规尾，影响垂尾受平尾下洗"),
         ParamSpec("airfoil", "翼型", "", 0, 0, "NACA 0012",
-                  "尾翼常用对称翼型", "翼型与网格",
+                  "尾翼常用对称翼型", "总体参数",
                   "对称翼型零升力矩为零，配平更简单",
                   kind="choice",
                   choices=("NACA 0012", "NACA 0009", "NACA 2412")),
-        ParamSpec("spar_segments", "展向分段数", "", 2, 30, 8,
-                  "影响网格密度", "翼型与网格", "只改面数与耗时，不改外形"),
-        ParamSpec("chord_segments", "弦向分段数", "", 2, 20, 5,
-                  "影响网格密度", "翼型与网格", "只改面数与耗时，不改外形"),
     ],
     "vtail": [
         ParamSpec("height", "垂尾高度", "m", 0.3, 8.0, 1.60,
-                  "垂尾从根部到顶端的高度", "平面形状",
+                  "垂尾从根部到顶端的高度", "总体参数",
                   "决定航向静稳定裕度，同时影响整机总高"),
         ParamSpec("root_chord", "根弦长", "m", 0.1, 10.0, 1.30,
-                  "垂尾根部弦长", "平面形状",
+                  "垂尾根部弦长", "总体参数",
                   "与梢弦长共同决定垂尾面积"),
         ParamSpec("tip_chord", "梢弦长", "m", 0.05, 10.0, 0.70,
-                  "垂尾顶端弦长", "平面形状",
+                  "垂尾顶端弦长", "总体参数",
                   "影响梢根比与方向舵有效面积"),
         ParamSpec("sweep", "后掠角", "deg", -10.0, 60.0, 22.0,
-                  "垂尾前缘后掠", "平面形状",
+                  "垂尾前缘后掠", "总体参数",
                   "影响垂尾气动中心高度与尾旋改出特性"),
-        ParamSpec("arm", "力臂长度", "m", 1.0, 20.0, 4.40,
-                  "垂尾气动中心到机翼气动中心的水平距离", "安装",
+        ParamSpec("arm", "尾部力臂", "m", 1.0, 20.0, 4.40,
+                  "垂尾气动中心到机翼气动中心的水平距离", "总体参数",
                   "机长变化时按比例跟随；力臂过长会把垂尾推出机尾"),
-        ParamSpec("z_pos", "根部高度", "m", -1.0, 2.0, 0.10,
-                  "垂尾根部离基准线的高度", "安装",
+        ParamSpec("y_pos", "Y 位置（横向）", "m", -10.0, 10.0, 0.0,
+                  "整片垂尾相对机身中心线的横向偏移", "位置",
+                  "垂尾本身就是单侧件（不做镜像），± 值即左右双垂尾的位置"),
+        ParamSpec("z_pos", "Z 位置（根部高度）", "m", -1.0, 2.0, 0.10,
+                  "垂尾根部离基准线的高度", "位置",
                   "上移可避开平尾下洗，但增加整机高度"),
         ParamSpec("airfoil", "翼型", "", 0, 0, "NACA 0012",
-                  "垂尾常用对称翼型", "翼型与网格",
+                  "垂尾常用对称翼型", "总体参数",
                   "对称翼型零升力矩为零",
                   kind="choice",
                   choices=("NACA 0012", "NACA 0009")),
-        ParamSpec("spar_segments", "展向分段数", "", 2, 30, 8,
-                  "影响网格密度", "翼型与网格", "只改面数与耗时，不改外形"),
-        ParamSpec("chord_segments", "弦向分段数", "", 2, 20, 5,
-                  "影响网格密度", "翼型与网格", "只改面数与耗时，不改外形"),
     ],
     "fuselage": [
         ParamSpec("length", "机身长度", "m", 1.0, 60.0, 8.50,
-                  "机头顶点到机尾末端的总长", "总体",
+                  "机头顶点到机尾末端的总长", "总体参数",
                   "硬联动：机翼纵向位置、尾翼力臂、短舱纵向位置按比例跟随"),
         # 「最大宽度 / 最大高度」已删（2026-11-07 用户确认）：机身形面**完全由截面决定**，
         # 这两个数只当"给新截面铺初值的基准"，而它当参数存在时改了整体几何不动
@@ -197,22 +193,22 @@ PARAM_SPECS = {
     ],
     "pod": [
         ParamSpec("length", "短舱长度", "m", 0.5, 12.0, 2.60,
-                  "短舱总长", "总体",
+                  "短舱总长", "总体参数",
                   "决定短舱长径比，影响进气与尾喷整流"),
         ParamSpec("max_diameter", "最大直径", "m", 0.2, 5.0, 0.85,
-                  "短舱包络直径", "总体",
+                  "短舱包络直径", "总体参数",
                   "影响短舱与机翼的安装间距（需 ≥ 直径 5%）"),
-        ParamSpec("x_pos", "纵向位置", "m", 0.0, 60.0, 3.60,
-                  "短舱前端距机头顶点的距离", "安装",
+        ParamSpec("x_pos", "X 位置（纵向）", "m", 0.0, 60.0, 3.60,
+                  "短舱前端距机头顶点的距离", "总体参数",
                   "机长变化时按比例跟随；相对机翼前缘的位置受其影响"),
-        ParamSpec("y_pos", "横向位置", "m", -20.0, 20.0, 3.20,
-                  "短舱中心距对称面的距离（负值为右侧）", "安装",
+        ParamSpec("y_pos", "Y 位置（横向）", "m", -20.0, 20.0, 3.20,
+                  "短舱中心距对称面的距离（负值为右侧）", "位置",
                   "翼展变化时按比例跟随；超出半翼展会给出越界提示"),
-        ParamSpec("z_pos", "垂向位置", "m", -3.0, 3.0, -0.15,
-                  "短舱中心高度", "安装",
+        ParamSpec("z_pos", "Z 位置（垂向）", "m", -3.0, 3.0, -0.15,
+                  "短舱中心高度", "总体参数",
                   "负值往下挂；过低会与地面或翼下起落架冲突"),
         ParamSpec("mount", "安装方式", "", 0, 0, "翼吊",
-                  "用于报告与连接判定，不改变几何", "安装",
+                  "用于报告与连接判定，不改变几何", "总体参数",
                   "机身两侧或尾部安装时，与机翼的连接关系应改为不声明",
                   kind="choice",
                   choices=("翼吊", "机身两侧", "尾部")),
@@ -225,33 +221,33 @@ PARAM_SPECS = {
     # 所以本软件每次都从零建模型（ClearVSPModel → 设参 → 一次 Update），天然正确。
     "propeller": [
         ParamSpec("max_diameter", "螺旋桨直径", "m", 0.2, 10.0, 1.90,
-                  "桨叶扫掠圆的直径（半径 = 直径/2）", "总体",
+                  "桨叶扫掠圆的直径（半径 = 直径/2）", "总体参数",
                   "决定桨盘面积与离地间隙；短舱直径要与之匹配"),
         ParamSpec("num_blade", "叶片数", "片", 2, 12, 3,
-                  "桨叶数量", "总体",
+                  "桨叶数量", "总体参数",
                   "影响实度与噪声；每片桨叶是独立曲面，数量直接改面数"),
         ParamSpec("beta34", "桨距角（0.75R）", "deg", -20.0, 90.0, 25.0,
-                  "在 0.75 倍半径处的桨叶安装角", "桨叶",
+                  "在 0.75 倍半径处的桨叶安装角", "总体参数",
                   "决定吸收功率与拉力；定距桨的设计点参数"),
         ParamSpec("precone", "预锥角", "deg", -15.0, 15.0, 0.0,
-                  "桨叶相对旋转平面的前后倾角", "桨叶",
+                  "桨叶相对旋转平面的前后倾角", "总体参数",
                   "用于调桨尖与机身的间距，会小幅改变桨盘轴向长度"),
         ParamSpec("rotate", "首叶方位角", "deg", 0.0, 360.0, 0.0,
-                  "第 1 片桨叶的周向位置", "安装",
+                  "第 1 片桨叶的周向位置", "总体参数",
                   "只改周向摆放，便于与机身/短舱对齐，不改尺寸"),
         ParamSpec("reverse", "旋转方向", "", 0, 0, "正向",
-                  "正视前方时的旋转方向", "安装",
+                  "正视前方时的旋转方向", "总体参数",
                   "反向用于对转桨或修正扭矩方向；不改变外形尺寸",
                   kind="choice",
                   choices=("正向", "反向")),
-        ParamSpec("x_pos", "纵向位置", "m", 0.0, 60.0, 3.60,
-                  "桨盘中心距机头顶点的距离", "安装",
+        ParamSpec("x_pos", "X 位置（纵向）", "m", 0.0, 60.0, 3.60,
+                  "桨盘中心距机头顶点的距离", "总体参数",
                   "机长变化时按比例跟随；应与短舱前端衔接"),
-        ParamSpec("y_pos", "横向位置", "m", -20.0, 20.0, 3.20,
-                  "桨盘中心距对称面的距离（负值为右侧）", "安装",
+        ParamSpec("y_pos", "Y 位置（横向）", "m", -20.0, 20.0, 3.20,
+                  "桨盘中心距对称面的距离（负值为右侧）", "总体参数",
                   "翼展变化时按比例跟随；超出半翼展会给出越界提示"),
-        ParamSpec("z_pos", "垂向位置", "m", -3.0, 3.0, -0.15,
-                  "桨盘中心高度", "安装",
+        ParamSpec("z_pos", "Z 位置（垂向）", "m", -3.0, 3.0, -0.15,
+                  "桨盘中心高度", "总体参数",
                   "负值往下挂；过低会与地面冲突"),
     ],
 }
@@ -270,6 +266,35 @@ MATERIALS = {
 }
 
 # 未选材料时的模板默认（Q-09 选 A：逐部件密度；默认值沿用 v0.1 口径）
+# ---- 参数分组归口（2026-11-08 用户要求）----
+# 设计参数统一成三类：位置 / 总体参数 / 截面编辑。
+#   · 位置：三向坐标（按坐标轴方向命名），平尾/垂尾的「力臂」也是纵向定位，一并归入
+#   · 总体参数：其余全部（尺寸、角度、翼型、安装方式…）
+#   · 截面编辑：逐截面/逐段的字段，由「截面编辑」区单独呈现，不在这里
+# 用一次归口而不是逐条手改：参数表是数据，靠字面量维护迟早又出现
+# "同一个概念两种分组名"（之前就有 总体/平面形状/安装/翼型与网格 四套并存）。
+POSITION_CN = {"x_pos": "X 位置（纵向）",
+               "y_pos": "Y 位置（横向）",
+               "z_pos": "Z 位置（垂向）"}
+POSITION_KEYS_EXTRA = ("arm",)          # 力臂 = 纵向定位的另一种表达
+
+
+def _normalize_param_groups():
+    for role, specs in list(PARAM_SPECS.items()):
+        fixed = []
+        for spec in specs:
+            if spec.key in POSITION_CN:
+                fixed.append(spec._replace(group="位置", cn=POSITION_CN[spec.key]))
+            elif spec.key in POSITION_KEYS_EXTRA:
+                fixed.append(spec._replace(group="位置"))
+            else:
+                fixed.append(spec._replace(group="总体参数"))
+        PARAM_SPECS[role] = fixed
+
+
+_normalize_param_groups()
+
+
 DEFAULT_MATERIAL = {"fuselage": "复合材料", "wing": "复合材料", "pod": "铝合金",
                     "prop": "铝合金"}
 
@@ -476,6 +501,9 @@ DEPRECATED_PARAMS = (
     #   radius_tr —— 内核没有独立的 TR 圆角参数，与 corner_radius 写同一个
     #                RoundRectXSec_Radius（实测枚举无 RadiusTR），是重复参数
     "max_width", "max_height", "radius_tr",
+    # 2026-11-08：展向/弦向分段数从"部件参数"改成"显示区→网格密度"档位
+    # （它本来就空转；现在由 Tess 真正生效，且是整机级设置，不该按部件存）
+    "spar_segments", "chord_segments",
 )
 
 # 机身"基准宽高"：机身形面由逐截面参数决定，这两个数只剩两个用途——
@@ -554,12 +582,14 @@ WING_SECTION_FIELDS = (
 # 它们与"头部/尾部长度比例"不是一回事——后者是整机级的收缩比例（已删），
 # 这里是逐截面的曲面形状参数（保留）。
 FUSELAGE_COMMON_FIELDS = (
-    ("xloc", "位置占比", "", 0.0, 1.0, "该截面在机身上的相对位置（0=机头，1=机尾）"),
-    ("zoff", "垂向偏心", "m", -3.0, 3.0, "该截面相对机身轴线的高低偏移"),
-    ("fwd_cluster", "前向聚类", "", 0.001, 1.0,
-     "本截面与前一截面之间的曲面聚拢程度；1=均匀过渡，越小越贴近前一截面"),
-    ("aft_cluster", "后向聚类", "", 0.001, 1.0,
-     "本截面与后一截面之间的曲面聚拢程度；1=均匀过渡，越小越贴近后一截面"),
+    ("xloc", "X 轴位置（占机身长）", "", 0.0, 1.0,
+     "该截面在机身上的相对位置：0 = 机头，1 = 机尾"),
+    ("zoff", "Z 轴位置", "m", -3.0, 3.0,
+     "该截面中心相对机身轴线的高度偏移（正值向上）"),
+    ("fwd_cluster", "前段聚拢", "", 0.001, 1.0,
+     "本截面与前一截面之间的曲面过渡：1 = 均匀过渡，越小越贴近前一截面"),
+    ("aft_cluster", "后段聚拢", "", 0.001, 1.0,
+     "本截面与后一截面之间的曲面过渡：1 = 均匀过渡，越小越贴近后一截面"),
 )
 
 # 按形状区分的截面参数（2026-11-07）。
@@ -1000,14 +1030,35 @@ def seed_section_params(role, params, count):
             ensure_section_shape_fields(params, idx, params[shape_key],
                                         base=(seed["width"], seed["height"]))
 
-    # 收缩：丢掉超出段数的键
+    # 收缩：丢掉超出段数的键。
+    # 机身的机头/机尾用 0 与 count+1 两个特殊索引；"旧机尾"的索引会随段数变化，
+    # 所以要连它一起清掉（下面会按新段数重新铺），否则会留下以旧索引命名的脏键。
     for key in list(params.keys()):
         if not key.startswith("sec"):
             continue
-        rest = key[3:]
-        idx_str, _, _field = rest.partition("_")
-        if idx_str.isdigit() and int(idx_str) > count:
+        idx_str = key[3:].partition("_")[0]
+        if not idx_str.isdigit():
+            continue
+        idx = int(idx_str)
+        if idx == 0:
+            continue                     # 机头：索引固定，保留
+        if idx > count:
             del params[key]
+
+    # 机头/机尾端截面（2026-11-08）：**放在收缩之后**铺。
+    # 否则"旧机尾"那些键（站位占比/聚类/宽高）会被留下来当新机尾，
+    # 机尾就莫名其妙继承了一个中间截面的椭圆形状。
+    if role == "fuselage":
+        for cap_idx, t in ((0, 0.0), (count + 1, 1.0)):
+            shape_key = _section_key(role, cap_idx, "shape")
+            if shape_key not in params:
+                params[shape_key] = "点"
+            # 端面尺寸基准取"头/尾附近那一截"的量级，不是机身最宽处，
+            # 否则一选椭圆就冒出一个和机头一样粗的钝头
+            fw, fh = fuselage_size_fallback(params)
+            sc = _taper_scale(t)
+            ensure_section_shape_fields(params, cap_idx, params[shape_key],
+                                        base=(fw * sc, fh * sc))
 
 
 def _clamp(spec, value):
@@ -1299,7 +1350,16 @@ class Case:
             if comp.role == "fuselage" and key.endswith("_shape"):
                 idx_str = key[3:].partition("_")[0]
                 if idx_str.isdigit():
-                    ensure_section_shape_fields(comp.params, int(idx_str), text)
+                    idx = int(idx_str)
+                    count = section_count("fuselage", comp.params)
+                    base = None
+                    if idx == 0 or idx == count + 1:
+                        # 机头/机尾：尺寸基准取头尾那一截的量级，
+                        # 不能拿机身最宽处，否则一选椭圆就是个大钝头
+                        fw, fh = fuselage_size_fallback(comp.params)
+                        sc = _taper_scale(0.0 if idx == 0 else 1.0)
+                        base = (fw * sc, fh * sc)
+                    ensure_section_shape_fields(comp.params, idx, text, base=base)
             # 逐段的枚举（形状/翼型）同样要记 touched，否则内核不认它
             self._mark_section_touched(comp, key)
             return {"id": cid, "key": key, "old": old, "new": text, "linked": []}
@@ -1466,6 +1526,89 @@ class Case:
                     self._mark_section_touched(comp, dkey)
             copied.append(d)
         return {"id": cid, "from": src, "copied": copied}
+
+    def _section_fields_at(self, role, index):
+        """该 (角色, 段号) 真正存在的逐段字段。
+
+        翼面第 2 段起**没有根弦**——交界弦长就是前一段的梢弦，内核也只写
+        第 1 段的根弦。复制/粘贴时若把 root_chord 一起搬过去，
+        会留下一个没人读的 `sec2_root_chord` 脏键。
+        """
+        fields = [f for f in self._section_fields_of(role) if f != "xloc"]
+        if role in ("main_wing", "htail", "vtail") and int(index) > 1:
+            fields = [f for f in fields if f != "root_chord"]
+        return fields
+
+    def section_settings(self, cid, index):
+        """取某一个截面/段的**可复制设置**（形状/翼型 + 尺寸 + 高级项）。
+
+        不含"位置占比"——那是截面在空间里的位置，复制过去两截会挤在一起。
+        """
+        comp = self.get(cid)
+        n = self.section_count_of(comp)
+        idx = self._clamp_index(comp, index)
+        out = {}
+        for f in self._section_fields_at(comp.role, idx):
+            key = _section_key(comp.role, idx, f)
+            if key in comp.params:
+                out[f] = comp.params[key]
+        return {"id": cid, "role": comp.role, "index": idx,
+                "count": n, "fields": out}
+
+    def apply_section_settings(self, cid, index, fields):
+        """把一份截面设置**只写到当前这一个截面**（粘贴）。
+
+        与 copy_section 的区别：那个是"复制到其余全部"，一次动一片；
+        粘贴是用户自己切到目标截面后按一下，只作用于当前截面。
+        """
+        comp = self.get(cid)
+        idx = self._clamp_index(comp, index)
+        allowed = set(self._section_fields_at(comp.role, idx))
+        # 机头/机尾只有"形状 + 该形状的尺寸"，没有站位占比/偏心/聚类——
+        # 往端截面写那些键不会报错，但会留下没人读的脏参数。
+        n_cap = self.section_count_of(comp)
+        if comp.role == "fuselage" and idx in (0, n_cap + 1):
+            shape = (fields or {}).get("shape") or comp.params.get(
+                _section_key("fuselage", idx, "shape"), "点")
+            allowed = {"shape"} | {f for f, _c, _u, _lo, _hi, _d, _a
+                                   in FUSELAGE_SHAPE_FIELDS.get(shape, ())}
+        changed = {}
+        for field, raw in (fields or {}).items():
+            if field not in allowed:
+                continue                   # 跨部件粘贴时字段对不上就跳过
+            spec = param_spec(comp.role, field)
+            val = raw
+            if spec is not None and getattr(spec, "kind", "number") == "number":
+                try:
+                    val = float(raw)
+                except (TypeError, ValueError):
+                    continue
+                if spec.lo is not None and spec.hi is not None:
+                    val = max(float(spec.lo), min(float(spec.hi), val))
+                if isinstance(spec.default, int):
+                    val = int(round(val))
+            key = _section_key(comp.role, idx, field)
+            comp.params[key] = val
+            self._mark_section_touched(comp, key)
+            # 形状/翼型变了要按新形状铺该形状自己的字段
+            if field == "shape" and comp.role == "fuselage":
+                base = None
+                n = self.section_count_of(comp)
+                if idx == 0 or idx == n + 1:
+                    fw, fh = fuselage_size_fallback(comp.params)
+                    sc = _taper_scale(0.0 if idx == 0 else 1.0)
+                    base = (fw * sc, fh * sc)
+                ensure_section_shape_fields(comp.params, idx, str(val), base=base)
+            changed[key] = val
+        return {"id": cid, "index": idx, "applied": sorted(changed)}
+
+    def _clamp_index(self, comp, index):
+        """把索引夹到该部件的合法范围（机身含机头 0 与机尾 n+1）。"""
+        n = self.section_count_of(comp)
+        idx = int(index)
+        if comp.role == "fuselage":
+            return max(0, min(idx, n + 1))
+        return max(1, min(idx, n))
 
     @staticmethod
     def _section_fields_of(role):

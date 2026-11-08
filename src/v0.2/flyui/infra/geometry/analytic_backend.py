@@ -21,8 +21,9 @@ class AnalyticGeometryBackend:
     def available(self):
         return True
 
-    def build(self, case):
-        meshes, stats = build_case(case)
+    def build(self, case, quality=None):
+        # 解析预览后端没有 Tess 概念，quality 只对 OpenVSP 后端有效
+        meshes, stats = build_case(case, quality=quality)
         stats = dict(stats)
         stats["backend"] = self.name
         stats["origin"] = "empirical_estimate"

@@ -35,6 +35,7 @@ class PartPreviewBand(QWidget):
 
     def __init__(self, enable_3d=True, parent=None):
         super().__init__(parent)
+        self._display_mode = "surface"
         self.setObjectName("PreviewBand")
         # 自定义 QWidget 子类默认不画 QSS 背衬，否则整条带会透出父级底色
         self.setAttribute(Qt.WA_StyledBackground, True)
@@ -132,6 +133,16 @@ class PartPreviewBand(QWidget):
         self.apply_theme()
 
     # ---------- 主题 ----------
+
+    def set_display_mode(self, mode):
+        """实体/线框：记住档位，新建的视口也按它初始化。
+
+        预览带的视口是懒创建的，所以必须存一份——只在切换那一刻设现有视口，
+        等用户换一个部件（视口重建成新的）就又回到实体了。
+        """
+        self._display_mode = "wireframe" if mode == "wireframe" else "surface"
+        if self.viewport is not None:
+            self.viewport.set_display_mode(self._display_mode)
 
     def apply_theme(self):
         self.title.setStyleSheet(

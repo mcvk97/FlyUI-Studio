@@ -11,7 +11,8 @@ from __future__ import annotations
 import os
 import math
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QRect, Signal
+from PySide6.QtGui import QColor, QFont, QPainter
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel, QSizePolicy
 
 from host import theme
@@ -115,7 +116,8 @@ class MeshViewport(QWidget):
         self._display_mode = "surface"
         self._edges_on = False
         self._labels_on = False
-        self._label_actors = {}
+        self._label_actors = {}       # 旧方案（VTK 3D 文字）保留键位兼容
+        self._label_overlay = None    # 新的 Qt 覆盖层
         self._theme = theme.current_name()
         self._build_ui()
 
@@ -137,6 +139,12 @@ class MeshViewport(QWidget):
         self._interactor = QVTKRenderWindowInteractor(self)
         lay.addWidget(self._interactor)
         self._render_window = self._interactor.GetRenderWindow()
+        # 关掉多重采样：多视口并存时（主视口 + 部件预览带），MSAA 的上下文
+        # 共享会让 wglMakeCurrent 报 code 6（句柄无效），先出现的视口渲染失败。
+        try:
+            self._render_window.SetMultiSamples(0)
+        except Exception:            # noqa: BLE001
+            pass
         self._renderer = vtkRenderer()
         b1, b2 = theme.VIEW_BG, theme.VIEW_BG2
         self._renderer.SetBackground(*b1)
@@ -153,6 +161,9 @@ class MeshViewport(QWidget):
             f"color:{theme.VIEW_EMPTY};font-size:{theme.FONT_SIZES['BODY']}px;background:transparent;")
         self._placeholder.setGeometry(0, 0, 400, 30)
         self._placeholder.hide()
+        # 部件名称用 Qt 覆盖层画（VTK 的 3D 文本不支持中文）
+        self._label_overlay = _PartLabels(self, self)
+        self._label_overlay.setGeometry(self.rect())
 
     # ---------- 主题 ----------
 
@@ -175,18 +186,27 @@ class MeshViewport(QWidget):
                 f"color:{theme.VIEW_EMPTY};font-size:{theme.FONT_SIZES['BODY']}px;background:transparent;")
         if hasattr(self, "_grid"):
             self._grid.GetProperty().SetColor(*theme.GRID)
+        if getattr(self, "_overlay", None) is not None:
+            # 角标层背景跟着主题走，否则浅色主题下左下角是一块黑方块
+            self._overlay.SetBackground(*theme.VIEW_BG)
         self._apply_colors()
         # 名称标注的颜色是写死在标签上的，切主题必须重画，否则深色底上的浅字
         # 到了浅色主题会变成"白底白字"
         if self._labels_on:
             self._rebuild_labels()
+        if getattr(self, "_label_overlay", None) is not None:
+            self._label_overlay.update()
         self.render()
 
     def start(self):
         if self._enabled and self._render_window is not None:
             self._interactor.Initialize()
             self._renderer.ResetCamera()
-            self._render_window.Render()
+            # 启动前若已经打开"显示坐标轴"，这里补建一次（角标必须在
+            # interactor 初始化之后加 renderer 才稳）
+            if getattr(self, "_axes_on", False):
+                self.set_axes(True)
+            self.render()
             self.ready.emit()
 
     # ---------- 数据 ----------
@@ -280,6 +300,8 @@ class MeshViewport(QWidget):
         # 名称标注绑在 actor 上：几何换了必须重建，不然标签停在旧位置
         if self._labels_on:
             self._rebuild_labels()
+        if getattr(self, "_label_overlay", None) is not None:
+            self._label_overlay.update()
         # 重建几何会换成未剖切的新 actor：剖切状态要保持住，
         # 否则改一次参数剖切就悄悄失效了。
         if self._clip_frac is not None and loaded:
@@ -394,41 +416,29 @@ class MeshViewport(QWidget):
         self._rebuild_labels()
 
     def _rebuild_labels(self):
-        for a in self._label_actors.values():
-            try:
-                self._renderer.RemoveActor(a)
-            except Exception:            # noqa: BLE001  移除失败不该拖垮视图
-                pass
-        self._label_actors = {}
-        if not self._labels_on or self._renderer is None:
+        """刷新部件名称（Qt 覆盖层，见 _PartLabels 的说明）。"""
+        overlay = getattr(self, "_label_overlay", None)
+        # 几何由 _build_ui / resizeEvent 维护，这里不碰（裸实例没有 rect()）
+        if not self._labels_on or self._renderer is None or overlay is None:
+            if overlay is not None:
+                overlay.set_items([])
+                overlay.hide()
             self.render()
             return
-        dark = self._theme == "dark"
-        color = (0.93, 0.94, 0.96) if dark else (0.10, 0.12, 0.16)
-        for gname, actor in self._actors.items():
+        items = []
+        for actor in self._actors.values():
             name = getattr(actor, "_flyui_name", "")
             if not name:
                 continue
             b = actor.GetBounds()        # xmin,xmax,ymin,ymax,zmin,zmax
-            ta = vtkBillboardTextActor3D()
-            ta.SetInput(name)
+            dz = max(1e-6, b[5] - b[4])
             # 放在包围盒顶部中心，再往上抬一点，免得压在几何上
-            ta.SetPosition((b[0] + b[1]) / 2.0, (b[2] + b[3]) / 2.0,
-                           b[5] + 0.04 * max(1e-6, b[5] - b[4]))
-            tp = ta.GetTextProperty()
-            tp.SetFontSize(13)
-            tp.SetColor(*color)
-            tp.SetBold(True)
-            try:
-                tp.SetBackgroundColor(*((0, 0, 0) if dark else (1, 1, 1)))
-                tp.SetBackgroundOpacity(0.35)
-                tp.SetFrame(True)
-                tp.SetFrameColor(*((0, 0, 0) if dark else (0.75, 0.78, 0.82)))
-            except Exception:            # noqa: BLE001  低版本 VTK 没有背景属性
-                pass
-            ta.SetPickable(0)
-            self._renderer.AddActor(ta)
-            self._label_actors[gname] = ta
+            items.append((name, ((b[0] + b[1]) / 2.0, (b[2] + b[3]) / 2.0,
+                                 b[5] + 0.03 * dz)))
+        overlay.set_items(items)
+        overlay.show()
+        overlay.raise_()
+        overlay.update()
         self.render()
 
     def _pick_at(self, pos):
@@ -678,7 +688,9 @@ class MeshViewport(QWidget):
         """
         if not self._enabled or preset not in VIEW_PRESETS:
             return
-        self._sync_size()       # 取景前先确认宽高比是真实的
+        self._sync_size()
+        if getattr(self, "_label_overlay", None) is not None:
+            self._label_overlay.setGeometry(self.rect())       # 取景前先确认宽高比是真实的
         direction, up = VIEW_PRESETS[preset]
         cam = self._renderer.GetActiveCamera()
         b = self.scene_bounds()
@@ -979,15 +991,110 @@ class MeshViewport(QWidget):
         self.render()
 
     def set_axes(self, on):
+        """坐标轴示意：**只在视口左下角放一块随动三轴**。
+
+        历史（2026-11-08）：
+          - 世界原点的大轴整根埋在机身里（原点在机头、机体沿 +X/+Z 展开），
+            看不到；后来换成左下角角标，大轴又没删干净、把飞机挡掉了；
+          - 现在只保留左下角这一块，并且**跟着视角一起转**。
+        """
+        self._axes_on = bool(on)
         if not self._enabled:
             return
-        if not hasattr(self, "_axes"):
-            from vtkmodules.vtkRenderingAnnotation import vtkAxesActor
-            self._axes = vtkAxesActor()
-            self._axes.SetTotalLength(1.2, 1.2, 1.2)
-            self._renderer.AddActor(self._axes)
-        self._axes.SetVisibility(1 if on else 0)
+        if on and self._ensure_axes_overlay():
+            self._overlay_axes.SetVisibility(1)
+        elif getattr(self, "_overlay_axes", None) is not None:
+            self._overlay_axes.SetVisibility(0)
         self.render()
+
+    def _ensure_axes_overlay(self):
+        """左下一小块随动三轴（自己搭，不用 vtkOrientationMarkerWidget）。
+
+        **踩过的坑**：裁剪过的 runtime 里**没有 `vtkInteractionWidgets` 模块**
+        （整个 vtkmodules 只剩 28 个），`vtkOrientationMarkerWidget` import
+        直接抛 ModuleNotFoundError，异常被 try 吞掉 —— 角标一次也没建出来，
+        表现就是"预览区缺少随动的坐标轴"。
+
+        所以自己搭：独立 renderer 占视口左下角一小块（layer 1），
+        正交投影 + 固定平行尺度 → 大小恒定；相机朝向由主相机的
+        ModifiedEvent 实时同步 → **转视角时角标跟着转**。
+        """
+        if getattr(self, "_overlay", None) is not None:
+            return True
+        rw = getattr(self, "_render_window", None)
+        if rw is None:
+            return False
+        try:
+            from vtkmodules.vtkRenderingAnnotation import vtkAxesActor
+            ov = vtkRenderer()
+            ov.SetViewport(0.005, 0.005, 0.17, 0.24)
+            ov.InteractiveOff()
+            ov.SetLayer(1)
+            ov.SetBackground(*theme.VIEW_BG)
+            ov.SetBackgroundAlpha(0.0)      # 尽量透明，不遮模型
+            rw.SetNumberOfLayers(2)
+            rw.AddRenderer(ov)
+
+            ax = vtkAxesActor()
+            ax.SetTotalLength(1.0, 1.0, 1.0)
+            ax.SetNormalizedShaftLength(0.8, 0.8, 0.8)
+            ax.SetNormalizedTipLength(0.2, 0.2, 0.2)
+            # 只写 X/Y/Z：vtkAxesActor 的标签走 FreeType，中文渲染不出来
+            # （实测写"X 纵向"只画出"X"）。方向含义见参数面板的「X 位置（纵向）」。
+            ax.SetXAxisLabelText("X")
+            ax.SetYAxisLabelText("Y")
+            ax.SetZAxisLabelText("Z")
+            for cap in (ax.GetXAxisCaptionActor2D(), ax.GetYAxisCaptionActor2D(),
+                        ax.GetZAxisCaptionActor2D()):
+                try:
+                    cap.GetCaptionTextProperty().SetFontSize(14)
+                    cap.GetCaptionTextProperty().SetBold(True)
+                except Exception:          # noqa: BLE001
+                    pass
+            ov.AddActor(ax)
+
+            oc = ov.GetActiveCamera()
+            oc.ParallelProjectionOn()      # 正交：模型再大，角标也是这个大小
+            oc.SetParallelScale(0.72)
+            self._overlay = ov
+            self._overlay_axes = ax
+            self._sync_overlay_camera()
+
+            # 主相机一动 → 角标朝向跟着动（这就是"随动"）
+            mc = self._renderer.GetActiveCamera() if self._renderer else None
+            if mc is not None:
+                mc.AddObserver("ModifiedEvent", self._on_main_cam_modified)
+            # 不用再挂 RenderEvent：Render() 本身就会按 layer 渲染所有 renderer
+            return True
+        except Exception:                  # noqa: BLE001
+            self._overlay = None
+            return False
+
+    def _on_main_cam_modified(self, *_args):
+        self._sync_overlay_camera()
+
+    def _sync_overlay_camera(self):
+        """把角标相机摆成与主相机**同一个朝向**（焦点固定、正交、尺度固定）。"""
+        ov = getattr(self, "_overlay", None)
+        if ov is None or self._renderer is None:
+            return
+        if getattr(self, "_axes_sync_guard", False):
+            return                       # 防重入：这里改相机也会触发 Modified
+        mc = self._renderer.GetActiveCamera()
+        if mc is None:
+            return
+        self._axes_sync_guard = True
+        try:
+            d = mc.GetDirectionOfProjection()     # 相机 → 焦点的单位向量
+            up = mc.GetViewUp()
+            oc = ov.GetActiveCamera()
+            oc.SetFocalPoint(0.0, 0.0, 0.0)
+            oc.SetPosition(-d[0] * 6.0, -d[1] * 6.0, -d[2] * 6.0)
+            oc.SetViewUp(*up)
+            oc.OrthogonalizeViewUp()
+            oc.SetParallelScale(0.72)
+        finally:
+            self._axes_sync_guard = False
 
     def _fit(self):
         """适配视图：等轴测方向，按实际包围盒填满画面。"""
@@ -1028,7 +1135,14 @@ class MeshViewport(QWidget):
 
     def render(self):
         if self._enabled and self._render_window is not None:
+            # Render() 会自动按 layer 顺序渲染所有 renderer（SetNumberOfLayers(2)
+            # 之后角标层也会画）。**不能用 RenderAllLayers**：vtkWin32OpenGLRenderWindow
+            # 根本没有这个方法，调用直接 AttributeError、整条渲染链断掉
+            # —— 这就是"预览区看不到东西"的元凶（2026-11-08 实测）。
             self._render_window.Render()
+            if self._labels_on and getattr(self, "_label_overlay", None) is not None:
+                # 相机变了，标签的世界→屏幕换算要重算
+                self._label_overlay.update()
 
     def clear(self):
         if not self._enabled:
@@ -1043,7 +1157,8 @@ class MeshViewport(QWidget):
                 self._renderer.RemoveActor(a)
             except Exception:            # noqa: BLE001
                 pass
-        self._label_actors = {}
+        self._label_actors = {}       # 旧方案（VTK 3D 文字）保留键位兼容
+        self._label_overlay = None    # 新的 Qt 覆盖层
         self._actors.clear()
         self._groups.clear()
         if hasattr(self, "_placeholder"):
@@ -1067,6 +1182,67 @@ class MeshViewport(QWidget):
             return os.path.exists(path)
         except Exception:
             return False
+
+
+class _PartLabels(QWidget):
+    """部件名称覆盖层：用 Qt 在 3D 视口上叠一层文字。
+
+    为什么不用 vtkBillboardTextActor3D：**VTK 的文本只渲染 ASCII**。
+    实测把 "机身 Fuselage" 交给 vtkBillboardTextActor3D，只画出 "Fuselage"；
+    换成 msyh.ttc / Deng.ttf 指定字体文件也一样 —— 中文字形一律空白。
+    所以改成 Qt 覆盖层：QPainter 画字，中文一定正常。
+
+    位置每帧重算（世界坐标 → 显示坐标），随相机一起动。
+    """
+
+    def __init__(self, parent, viewport):
+        super().__init__(parent)
+        self._vp = viewport
+        self._items = []            # [(名字, (x, y, z))]
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WA_NoSystemBackground, True)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.hide()
+
+    def set_items(self, items):
+        self._items = items or []
+        self.update()
+
+    def paintEvent(self, _ev):      # noqa: N802  Qt 命名
+        ren = getattr(self._vp, "_renderer", None)
+        if ren is None or not self._items:
+            return
+        dark = getattr(self._vp, "_theme", "dark") == "dark"
+        p = QPainter(self)
+        try:
+            p.setRenderHint(QPainter.Antialiasing, True)
+            p.setRenderHint(QPainter.TextAntialiasing, True)
+            f = QFont()
+            f.setPixelSize(12)
+            f.setBold(True)
+            p.setFont(f)
+            fg = QColor(238, 241, 245) if dark else QColor(24, 30, 40)
+            bg = QColor(12, 16, 22, 150) if dark else QColor(255, 255, 255, 190)
+            h = max(1, self.height())
+            for name, (wx, wy, wz) in self._items:
+                ren.SetWorldPoint(wx, wy, wz, 1.0)
+                ren.WorldToDisplay()
+                dx, dy, _dz = ren.GetDisplayPoint()
+                # VTK 显示坐标原点在左下，Qt 在左上
+                cx = int(dx)
+                cy = int(h - dy)
+                w = max(56, 8 * len(name) + 16)
+                box = QRect(cx - w // 2, cy - 22, w, 18)
+                p.setPen(Qt.NoPen)
+                p.setBrush(bg)
+                p.drawRoundedRect(box, 4, 4)
+                p.setPen(fg)
+                p.drawText(box, Qt.AlignCenter, name)
+        finally:
+            p.end()
+
+    def apply_theme(self):
+        self.update()
 
 
 class _SectionDragStyle(vtkInteractorStyleTrackballCamera):

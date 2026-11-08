@@ -195,6 +195,16 @@ def check_wing(vsp, W, rep, tmp, role, label, p, tol, ref):
             total_span = vsp.GetParmVal(pid)
         elif nm == "TotalArea":
             ta = vsp.GetParmVal(pid)
+    # 横向位置（2026-11-08 新增 y_pos）：整片翼左右平移，展长不变
+    y_in = float(p.get("y_pos", 0.0) or 0.0)
+    if not vertical:
+        # 主翼/平尾是对称件：Y=0 时左右各一半，用 y 下界（= -半展）判 0 没意义，
+        # 所以只在该参数为 0 时核对"左右对称分布"，非 0 由下面的专测负责。
+        if abs(y_in) < 1e-9:
+            rep.add(label, "Y 位置（横向）", 0.0,
+                    round((b["y"][0] + b["y"][1]) / 2.0, 4), tol=0.02,
+                    note="对称件：左右范围中点应在 0")
+
     rep.add(label, "展长" if not vertical else "高度", span, total_span, tol=tol)
     got_span = span_of({"y": b["z"] if vertical else b["y"], "z": b["z"]})
     got_span = (b["z"][1] - b["z"][0]) if vertical else (b["y"][1] - b["y"][0])
@@ -293,6 +303,64 @@ def check_prop(vsp, W, rep, tmp, p, tol):
     return {"bbox": b3, "hits": hits}
 
 
+def check_caps(vsp, W, rep, tmp, p, tol):
+    """机身机头/机尾端截面：改形状必须真的改几何（2026-11-08 新增）。
+
+    端盖 CapU*Option 实测无论首尾是什么形状都量不出差异，所以只验端截面本身。
+    """
+    def vol_of(nose_shape, tail_shape):
+        q = dict(p)
+        q["sec0_shape"] = nose_shape
+        q["sec%d_shape" % (int(q.get("sec_count", 3)) + 1)] = tail_shape
+        vsp.ClearVSPModel()
+        W.build_fuselage(vsp, q, {})
+        vsp.Update()
+        W.purge(vsp)
+        vsp.Update()
+        rid = vsp.ExecAnalysis("CompGeom")
+        v = W._first_d(vsp, rid, "Total_Wet_Vol") or 0.0
+        W.purge(vsp)
+        return round(float(v), 4)
+
+    v_point = vol_of("点", "点")
+    v_nose = vol_of("椭圆", "点")
+    v_tail = vol_of("点", "圆")
+    rep.rows.append({"part": "机身", "param": "机头端截面（椭圆）", "given": None,
+                     "measured": v_nose, "unit": "m³", "deviation": None,
+                     "ok": v_nose > v_point + 1e-3,
+                     "note": "尖头 %.3f → 椭圆 %.3f" % (v_point, v_nose)})
+    rep.rows.append({"part": "机身", "param": "机尾端截面（圆）", "given": None,
+                     "measured": v_tail, "unit": "m³", "deviation": None,
+                     # 判据只要求"形状变化确实改变了体积"，不假设方向：
+                     # 端面圆比原尖锥细时体积会变小，这同样是"生效"。
+                     "ok": abs(v_tail - v_point) > 1e-3,
+                     "note": "尖头 %.3f → 圆 %.3f（方向取决于端面尺寸）"
+                             % (v_point, v_tail)})
+    return {"point": v_point, "nose": v_nose, "tail": v_tail}
+
+
+def check_quality(vsp, W, rep, tmp, p, tol):
+    """网格档位：fine 必须真的加密（面数涨），standard 不碰 Tess。"""
+    def tris_of(level):
+        vsp.ClearVSPModel()
+        g = W.build_wing(vsp, dict(p), {})
+        if level:
+            W.apply_quality(vsp, g, level)
+        vsp.Update()
+        W.purge(vsp)
+        b = stl_bounds(vsp, os.path.join(tmp, "q_%s.stl" % (level or "std")))
+        return b["tris"]
+
+    n_std = tris_of(None)
+    n_fine = tris_of("fine")
+    n_draft = tris_of("draft")
+    rep.rows.append({"part": "整机", "param": "网格档位→面数倍率", "given": None,
+                     "measured": round(n_fine / max(1, n_std), 2), "unit": "倍",
+                     "deviation": None, "ok": n_fine > n_std and n_draft < n_std,
+                     "note": "草稿 %d / 标准 %d / 精细 %d" % (n_draft, n_std, n_fine)})
+    return {"std": n_std, "fine": n_fine, "draft": n_draft}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="映射回归表")
     ap.add_argument("--tolerance", type=float, default=0.005,
@@ -316,12 +384,31 @@ def main(argv=None):
 
     ref = {"wing_ac": W._wing_ac(dict(comps["main_wing"].params))}
     wing = check_wing(vsp, W, rep, tmp, "main_wing", "主翼", dict(comps["main_wing"].params), tol, ref)
+    # 非零 Y 位置：必须整体平移（位置三件套里原先缺的一项）
+    q_y = dict(comps["main_wing"].params)
+    q_y["y_pos"] = 2.0
+    vsp.ClearVSPModel()
+    W.BUILDERS["main_wing"](vsp, q_y, {}, ref)
+    vsp.Update()
+    W.purge(vsp)
+    by = stl_bounds(vsp, os.path.join(tmp, "wing_y2.stl"))
+    # Y≠0 时自动关镜像 → 单侧翼整体平移。判据：y 下界从 0 走到 2，
+    # 且翼面自身的展向宽度不变（不裂开、不缩放）。
+    half_span = float(q_y["span"]) / 2.0 * 0.999
+    ok_y = abs(by["y"][0] - 2.0) < 0.05 and abs((by["y"][1] - by["y"][0]) - half_span) < 0.1
+    rep.rows.append({"part": "主翼", "param": "Y 位置 = 2.0（单侧翼整体平移）",
+                     "given": 2.0, "measured": round(by["y"][0], 4), "unit": "m",
+                     "deviation": None, "ok": ok_y,
+                     "note": "y 范围 %.2f~%.2f（半展 %.2f，未裂开、未缩放）"
+                             % (by["y"][0], by["y"][1], half_span)})
     htail = check_wing(vsp, W, rep, tmp, "htail", "平尾", dict(comps["htail"].params), tol, ref)
     vtail = check_wing(vsp, W, rep, tmp, "vtail", "垂尾", dict(comps["vtail"].params), tol, ref)
     pod = check_pod(vsp, W, rep, tmp, dict(comps["pod"].params), tol)
     # 螺旋桨不在默认模板里，参数用声明里的默认值
     from core.model.case import default_params
     prop = check_prop(vsp, W, rep, tmp, default_params("propeller"), tol)
+    caps = check_caps(vsp, W, rep, tmp, dict(comps["fuselage"].params), tol)
+    quality = check_quality(vsp, W, rep, tmp, dict(comps["main_wing"].params), tol)
 
     # 截面形状对体积的影响（差异要显著，否则说明形状没切过去）
     #

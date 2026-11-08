@@ -59,9 +59,10 @@ class VspGeometryBackend:
 
     # ---------- 构建 ----------
 
-    def build(self, case):
+    def build(self, case, quality=None):
         """case -> (meshes, stats)。失败抛 KernelError，由任务层转成中文提示。"""
-        payload = self.sup.build(case.to_dict(), self._density_spec(case))
+        payload = self.sup.build(case.to_dict(), self._density_spec(case),
+                                 quality=quality)
         meshes = self._to_meshes(case, payload)
         stats = self._to_stats(case, payload, meshes)
         # 质量属性也由内核算：重建一次就有，不必再单独跑一趟

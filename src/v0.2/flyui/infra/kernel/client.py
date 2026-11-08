@@ -286,14 +286,20 @@ class KernelSupervisor:
             self._on_event("kernel.restarted", {"count": self.restarts})
         self._booted_once = True
 
-    def build(self, case_dict, densities=None, timeout=None):
-        """densities: {component_id: {role, density, areal}}，给了就顺带跑 MassProp。"""
+    def build(self, case_dict, densities=None, timeout=None, quality=None):
+        """densities: {component_id: {role, density, areal}}，给了就顺带跑 MassProp。
+
+        quality: 网格密度档位（draft/standard/fine）。它同时影响预览面数与
+        CompGeom/MassProp 的离散精度（实测机身默认档体积偏小 2.6%），
+        所以属于**分析参数**而不是纯显示参数，默认 standard = 不动 Tess。
+        """
         last = None
         for attempt in range(2):        # 一次重试足够：崩溃通常由单次异常输入触发
             try:
                 self.ensure()
                 return self.client.call(P.CMD_BUILD, timeout=timeout,
-                                        case=case_dict, densities=densities)
+                                        case=case_dict, densities=densities,
+                                        quality=quality)
             except KernelError as e:
                 last = e
                 self.last_error = e

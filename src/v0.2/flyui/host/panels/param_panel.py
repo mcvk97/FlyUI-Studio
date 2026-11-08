@@ -288,6 +288,10 @@ class ParamPanel(QWidget):
                 order.append(g)
             buckets[g].append(spec)
         # 关键参数（≤6 个）置顶：载荷类参数比分段数更常改
+        # 分组顺序固定（用户要求"位置 → 总体参数 → 截面编辑"）：
+        # 先定"在哪"，再定"多大"，最后才进截面细节。
+        prio = {"位置": 0, "总体参数": 1}
+        order.sort(key=lambda g: prio.get(g, 2))
         key_first = {"main_wing": ("span", "root_chord", "sweep", "x_pos"),
                      "htail": ("span", "arm", "incidence"),
                      "vtail": ("height", "arm"),
@@ -335,9 +339,9 @@ class ParamPanel(QWidget):
         """位置口径下拉：绝对（相对机头）/ 相对（相对父件自身原点）。"""
         pname = comp.get("parent_name") or "父件"
         row = ParamRow("位置口径",
-                       "绝对=从机头顶点量；相对=从%s的自身原点量，父件移动时跟着走" % pname)
+                       "绝对=坐标轴下的坐标（X 沿机身、Y 横向、Z 向上）；相对=从%s的自身原点量，父件移动时跟着走" % pname)
         ed = NoWheelComboBox()
-        ed.addItems(["绝对位置（相对机头）", "相对位置（相对%s）" % pname])
+        ed.addItems(["绝对位置（模型坐标）", "相对位置（相对%s）" % pname])
         ed.setCurrentIndex(0 if mode == "abs" else 1)
         ed.setToolTip("同级部件之间没有相对关系；只有父-子之间才有相对位置。")
         ed.currentIndexChanged.connect(
@@ -390,6 +394,14 @@ class ParamPanel(QWidget):
             item = self.host_lay.takeAt(0)
             w = item.widget()
             if w is not None:
+                # deleteLater 只是**延后释放**：对象要等到事件循环处理
+                # DeferredDelete 才真正消失，而 Qt 的 processEvents() 默认
+                # 不处理它 —— 结果就是旧控件一直挂在父控件上、停在原位，
+                # 新参数块叠上去后看起来像"两套控件重叠"（2026-11-08 实测：
+                # 机身切到机翼后，面板里同时存在两套截面编辑器按钮）。
+                # 先 hide + 脱离父控件，界面立刻干净；deleteLater 照旧负责释放。
+                w.hide()
+                w.setParent(None)
                 w.deleteLater()
         self._editors.clear()
         self._rows.clear()

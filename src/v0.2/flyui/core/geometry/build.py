@@ -263,7 +263,9 @@ def build_wing(comp):
     inc = math.radians(p.get("incidence", 0.0))
     tw = math.radians(p.get("twist", 0.0))
     sweep = math.radians(p["sweep"])
-    n_span = max(2, int(p["spar_segments"]))
+    # 展向分段数从"部件参数"改成了"显示区→网格密度"档位（2026-11-08）。
+    # 解析后端按档位取一个等效值；老算例里残留的 spar_segments 仍然尊重。
+    n_span = max(2, int(p.get("spar_segments", _QUALITY_SPAN.get(_QUALITY[0], 12))))
     # 翼型：主翼默认带弯度，尾翼默认对称（对称翼型零升力矩为零）
     fallback = (0.0, 0.40, 0.12) if comp.role != "main_wing" else NACA_FALLBACK
     m_cam, p_cam, t_thick = parse_airfoil(p.get("airfoil"), fallback)
@@ -326,6 +328,11 @@ def build_wing(comp):
     # 沿 +Y 放样后镜像到 -Y（左右对称）
     _loft_rings(mesh, rings, closed=False)
     _mirror_y(mesh)
+    # 横向位置：镜像之后再整体平移，否则 _mirror_y 的对称面会跟着偏
+    y0 = float(p.get("y_pos", 0.0) or 0.0)
+    if abs(y0) > 1e-9:
+        for i in range(1, len(mesh.points), 3):
+            mesh.points[i] += y0
     return mesh
 
 
@@ -428,6 +435,15 @@ def build_prop(comp):
     return mesh
 
 
+# 解析后端的等效网格密度（与 OpenVSP 侧的 draft/standard/fine 对齐）
+_QUALITY = ["standard"]
+_QUALITY_SPAN = {"draft": 8, "standard": 12, "fine": 24}
+
+
+def set_quality(level):
+    _QUALITY[0] = level if level in _QUALITY_SPAN else "standard"
+
+
 BUILDERS = {"fuselage": build_fuselage, "wing": build_wing, "pod": build_pod,
             "main_wing": build_wing, "htail": build_wing, "vtail": build_wing,
             "propeller": build_prop}
@@ -440,8 +456,9 @@ def build_component(comp):
     return fn(comp)
 
 
-def build_case(case):
+def build_case(case, quality=None):
     """构建整机。返回 (meshes, stats)。"""
+    set_quality(quality or "standard")
     meshes = []
     for c in case.components:
         m = build_component(c)
