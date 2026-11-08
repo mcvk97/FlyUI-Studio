@@ -209,8 +209,8 @@ footer a:hover{color:var(--mint)}
 
 <script>
 const P = {
-  ver: "v0.4.6",
-  updated: "2026-11-07",
+  ver: "v0.4.7",
+  updated: "2026-11-08",
   repo: "https://github.com/mcvk97/FlyUI-Studio",
 
   stages: [
@@ -249,6 +249,16 @@ const P = {
         {t:"3D 截面高亮与拖动", n:"选中截面画琥珀轮廓；拖动改位置占比（松手提交）", s:"done"},
         {t:"参数控件禁用滚轮", n:"滑块/数字框/下拉框滚动只滚面板，不再误改值", s:"done"},
         {t:"深浅主题同步", n:"含内联样式：截面字段行、台账日志文字随主题重写", s:"done"}
+      ]},
+      { code:"预览区与参数体系（2026-11-08）", d:7, h:1, n:8, tasks:[
+        {t:"坐标轴随动角标", n:"左下角小三轴：独立 renderer + 主相机同步，转视角跟着转；世界原点大轴已删（会挡模型）", s:"done"},
+        {t:"修复渲染链中断", n:"render() 调了不存在的 RenderAllLayers → 整条链 AttributeError；改回 Render()", s:"done"},
+        {t:"部件名称标注支持中文", n:"VTK 3D 文本只渲染 ASCII（换字体文件也不行）→ 改 Qt 覆盖层 QPainter 绘制", s:"done"},
+        {t:"显示控制移入部件树下方", n:"实体/线框、边界线、名称、网格档位；网格档位只影响预览面数", s:"done"},
+        {t:"翼面补 Y 位置", n:"对称件给非 0 值自动关镜像改单侧翼（否则左右两半会裂开）", s:"done"},
+        {t:"参数术语清理", n:"垂向偏心→Z 轴位置、位置占比→X 轴位置、聚类→聚拢、力臂长度→尾部力臂", s:"done"},
+        {t:"截面复制/粘贴拆两步", n:"复制只进剪贴板（不改模型）、粘贴只写当前截面；翼面去掉段数参数由增删截面控制", s:"done"},
+        {t:"部件预览带双视口冲突", n:"两个 QVTK 并存时 wglMakeCurrent code 6，先建的视口渲染失效；拟定改离屏静态图", s:"doing"}
       ]},
       { code:"设置与环境", d:1, h:2, n:7, tasks:[
         {t:"依赖裁剪 663 → 350 MB", n:"按 PE 导入表算闭包，删完跑全量回归", s:"done"},
@@ -362,6 +372,17 @@ const P = {
   ],
 
   logs: [
+    {v:"v0.4.7", date:"2026-11-08", items:[
+      "<b>坐标轴终于能看见了</b>：根因是裁剪后的 runtime <b>没有 <code>vtkInteractionWidgets</code> 模块</b>（vtkmodules 只剩 28 个），<code>vtkOrientationMarkerWidget</code> 的 import 静默失败；世界原点那套大轴又整根埋在机身里、还会把模型挡掉。改为自建左下角角标：独立 renderer（layer 1）+ 正交投影 + 主相机 <code>ModifiedEvent</code> 同步，<b>转视角时跟着转、大小恒定</b>",
+      "<b>修掉一条让预览区不刷新的硬伤</b>：<code>render()</code> 里调了 <code>RenderAllLayers()</code>，而 <code>vtkWin32OpenGLRenderWindow</code> 根本没有这个方法 → 一进角标分支就 AttributeError，整条渲染链断掉。改回 <code>Render()</code>",
+      "<b>部件名称标注支持中文</b>：VTK 的 3D 文本只渲染 ASCII（实测「机身 Fuselage」只画出 Fuselage，指定 msyh.ttc / Deng.ttf 字体文件也无效）→ 改 Qt 覆盖层（QWidget + QPainter，世界坐标经 <code>WorldToDisplay</code> 换算）",
+      "<b>翼面补 Y 位置</b>：位置三件套 X/Y/Z 齐全。踩到一个坑——对称件直接平移 Y 会让左右两半<b>裂开</b>（OpenVSP 先平移、再按 y=0 镜像，实测 span=11、y=2 时 Y 范围 −7.5~7.5），非 0 时自动置 <code>Sym_Planar_Flag=0</code> 改单侧翼，实测 2.0~7.48",
+      "<b>参数术语去生僻词</b>：垂向偏心→Z 轴位置、位置占比→X 轴位置（占机身长）、前/后向聚类→前/后段聚拢、力臂长度→尾部力臂",
+      "<b>截面复制/粘贴拆成两步</b>：「复制设置」只进剪贴板（<code>model.sectionSettings</code>，模型一字不改），新增「粘贴设置」只写当前截面（<code>model.applySection</code>）；翼面去掉「段数」参数，数量只由「＋新增截面 / ×删除截面」控制",
+      "顺带修两个老 bug：参数面板切部件后新旧控件重叠（<code>deleteLater</code> 只延后释放、Qt 的 <code>processEvents</code> 默认不处理 DeferredDelete → 改 <code>hide()</code> + <code>setParent(None)</code>）；首次加载失败后 <code>_view_primed</code> 仍置真导致再也不自动适配视角",
+      "新增 <code>tools/view_shot.py</code>：把 3D 预览真正渲染成 PNG，改视口可以直接出图核对（同时纠正一个此前的误判——这台机器能渲染，之前判成&quot;无 GPU&quot;是测试脚本漏了 <code>import vtkRenderingOpenGL2</code>、拿到基类窗口）",
+      "回归：自检 33/33、M1 7/7、M2 16/16、M3 18/18、内核 7/7、映射 41/41、截面 15/15、视口 10/10、界面 17/17、截面界面 32/32、布局 32/32"
+    ]},
     {v:"v0.4.6", date:"2026-11-07", items:[
       "<b>截面参数按形状生成</b>：椭圆=宽高、圆=直径、圆角矩形=宽高+圆角（+四角/斜切/梯形度）、超椭圆=宽高+M/N（+下半部指数）、点=无参数。修掉\"选圆时宽度是摆设、超椭圆其实退化成椭圆\"",
       "<b>取消「截面」分组</b>：截面数并入「截面编辑」标题行，形状逐截面决定；删除头部/尾部长度比例与整体截面形状/圆角",
