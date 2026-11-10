@@ -81,8 +81,9 @@ def main(argv):
         print("OpenVSP 回读：成功，geom 数 = %d" % (info.get("count") or 0))
         for g in geoms:
             xs = len(g.get("xsecs") or [])
-            print("  #%d %-16s type=%-10s 截面=%d" % (
-                g.get("index"), g.get("name") or "-", g.get("type") or "?", xs))
+            print("  #%d %-16s type=%-10s 截面=%-3d 显示=%s" % (
+                g.get("index"), g.get("name") or "-", g.get("type") or "?", xs,
+                "Shown" if g.get("shown", True) else "**No Show**"))
 
         # 有几何吗：用一次重建后的统计判断（不是"打开了但空的"）
         r = eng.call("import.vsp3", {"path": path})
