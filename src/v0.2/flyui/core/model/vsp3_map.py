@@ -347,6 +347,9 @@ def map_descriptor(info, name=None):
             dropped.append("%s（%s）" % (label, geom.get("type") or "未知类型"))
             continue
         comp = case.add_component(role)
+        # OpenVSP 的 "Shown" 集 ↔ 部件的可见性：文件里被隐藏的件，导进来也保持隐藏，
+        # 否则用户会以为"这个件丢了"（或反过来以为它本来是显示的）。
+        comp.visible = bool(geom.get("shown", True))
 
         def put(key, value, what=""):
             """落一个参数：选项类按 choices 校验，数值类夹到声明的范围。

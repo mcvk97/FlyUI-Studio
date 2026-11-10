@@ -209,7 +209,7 @@ footer a:hover{color:var(--mint)}
 
 <script>
 const P = {
-  ver: "v0.5.1",
+  ver: "v0.5.2",
   updated: "2026-11-10",
   repo: "https://github.com/mcvk97/FlyUI-Studio",
 
@@ -314,6 +314,7 @@ const P = {
         {t:"导出 .vsp3（含密度）", n:"写临时文件 → 内核回读自检 → 原子替换；中文+空格路径实测通过", s:"done"},
         {t:"导出后一键用 OpenVSP 打开", n:"导出完成弹窗给「用 OpenVSP 打开 / 打开所在文件夹」，定位内核实际使用的那套 vsp.exe", s:"done"},
         {t:"单文件体检工具", n:"tools/check_vsp3.py：大小/版本/geom/回读/几何实测，现场排障用", s:"done"},
+        {t:"部件默认显示（Shown 集）", n:"CompGeom 会把源 geom 踢进 Not_Shown → 导出前统一拨回；自检与验收都查这一项", s:"done"},
         {t:"反解 .vsp3 → 部件树 + 参数", n:"中性描述 + core/model/vsp3_map.py；6 部件往返参数逐项一致", s:"done"},
         {t:"三档保真度报告", n:"精确 / 降级 / 丢弃逐条列出，绝不静默丢件", s:"done"},
         {t:"往返精度验收", n:"tools/verify_vsp3.py 12 项：包络/体积/质量偏差 0.000%", s:"done"},
@@ -396,6 +397,12 @@ const P = {
   ],
 
   logs: [
+    {v:"v0.5.2", date:"2026-11-10", items:[
+      "<b>修「导出的部件在 OpenVSP 里全是 No Show」</b>：定位到 <code>analyze()</code> 跑 CompGeom 之后，OpenVSP 会把所有源 geom 从 <code>Shown</code> 集挪进 <code>Not_Shown</code> 集（内部把它当成「用 Mesh 代理显示」的副作用）。实测时间线：build 后 True → analyze 后 False → 一直保持，于是导出文件打开就是「No Show」",
+      "<b>修法</b>：导出前 <code>_show_all()</code> 把每个 geom 拨回 <code>SET_SHOWN</code>、移出 <code>SET_NOT_SHOWN</code>；写后自检除了核 geom 数，还核「每个部件都在 Shown 集」，不满足就报错不落盘",
+      "<b>导入同步可见性</b>：读文件时把 <code>GetSetFlag(Shown)</code> 落到部件的 <code>visible</code>，隐藏件不会在 FlyUI 里突然全亮",
+      "验收：<code>verify_vsp3</code> 增到 15 项（新增「部件在 OpenVSP 里默认显示」），15/15"
+    ]},
     {v:"v0.5.1", date:"2026-11-10", items:[
       "<b>导出改为「原子写 + 自检」</b>：<code>WriteVSPFile</code> 直接往目标路径流式写，250 KB 要几十毫秒——用户点完导出立刻双击文件，OpenVSP 读到的是半个 XML，表现就是「打不开」。现在先写 <code>.tmp</code>，用内核 <code>ReadVSPFile</code> 回读确认 geom 数一致，再 <code>os.replace</code> 原子替换；失败则旧文件原样保留、临时文件删除",
       "<b>导出后一键验证</b>：完成弹窗提供「用 OpenVSP 打开 / 打开所在文件夹」，自动定位内核实际加载的那套 <code>vsp.exe</code>（两套安装不会再搞混）。<code>FLYUI_NO_MODAL=1</code> 下不弹窗",

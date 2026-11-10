@@ -1255,6 +1255,26 @@ def _geom_xsec_dump(vsp, g):
     return rows
 
 
+def _show_all(vsp, gids):
+    """把 geom 拨回 OpenVSP 的 "Shown" 集。
+
+    为什么必须显式拨：跑一次 CompGeom（`analyze`）就会把**所有源 geom**
+    从 Shown 挪进 Not_Shown——OpenVSP 内部把它当成"用 Mesh 代理显示"的副作用。
+    于是导出文件在 OpenVSP 里打开时，部件树每行的显示列都是 "No Show"
+    （2026-11-10 用户实测反馈）。导出前统一恢复，别指望调用顺序。
+
+    SET_SHOWN=1 / SET_NOT_SHOWN=2（vsp 常量，别写死数字）。
+    """
+    shown = getattr(vsp, "SET_SHOWN", 1)
+    not_shown = getattr(vsp, "SET_NOT_SHOWN", 2)
+    for g in gids:
+        try:
+            vsp.SetSetFlag(g, shown, True)
+            vsp.SetSetFlag(g, not_shown, False)
+        except Exception:               # noqa: BLE001
+            pass
+
+
 WING_SECTION_PARM = ("Span", "Root_Chord", "Tip_Chord", "Sweep", "Dihedral", "Twist")
 
 
@@ -1327,6 +1347,9 @@ def do_export(vsp, req):
         geoms.append({"name": nm, "role": c.get("role"),
                       "label": c.get("name") or c.get("role")})
 
+    # CompGeom/MassProp 会把源 geom 挪进 Not_Shown，写文件前必须拨回 Shown
+    _show_all(vsp, [g for _c, g in built])
+
     d = os.path.dirname(target)
     if d and not os.path.isdir(d):
         os.makedirs(d)
@@ -1344,11 +1367,18 @@ def do_export(vsp, req):
                 vsp.ClearVSPModel()
                 vsp.ReadVSPFile(tmp)
                 vsp.Update()
-                n_read = len(vsp.FindGeoms())
-                verified = n_read == len(built)
+                gs = vsp.FindGeoms()
+                n_read = len(gs)
+                shown = getattr(vsp, "SET_SHOWN", 1)
+                hidden = [vsp.GetGeomName(g) for g in gs
+                          if not vsp.GetSetFlag(g, shown)]
+                verified = n_read == len(built) and not hidden
                 detail = "%d/%d geom" % (n_read, len(built))
-                if not verified:
+                if n_read != len(built):
                     detail += "（回读数量与建模不符）"
+                if hidden:
+                    detail += "（%d 个部件默认不显示：%s）" % (
+                        len(hidden), "、".join(hidden[:3]))
             except Exception as e:      # noqa: BLE001
                 detail = "回读异常：%s" % e
             finally:
@@ -1398,10 +1428,15 @@ def do_import(vsp, req):
         except Exception:               # noqa: BLE001
             gname = ""
         xsecs = _geom_xsec_dump(vsp, g)
+        try:
+            shown = bool(vsp.GetSetFlag(g, getattr(vsp, "SET_SHOWN", 1)))
+        except Exception:               # noqa: BLE001
+            shown = True
         row = {
             "index": i,
             "name": gname,
             "type": gtype,
+            "shown": shown,
             "params": _geom_parm_dump(vsp, g),
             "xsecs": xsecs,
         }
