@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import time
 
 from PySide6.QtCore import QSettings, Qt, QTimer, QSize
@@ -1194,10 +1195,74 @@ class MainWindow(QMainWindow):
         path = res.get("path") or ""
         n = res.get("geom_count") or len(res.get("geoms") or [])
         kb = (res.get("bytes") or 0) / 1024.0
+        verified = res.get("verified")
+        tail = " · 已自检回读" if verified else ""
         self._status(f"已导出 {os.path.basename(path)}（{n} 个部件 · {kb:,.0f} KB · "
-                     f"{res.get('elapsed_ms', 0):.0f} ms）→ {os.path.dirname(path)}",
+                     f"{res.get('elapsed_ms', 0):.0f} ms{tail}）→ {os.path.dirname(path)}",
                      theme.OK)
-        self.data.append_log("info", f"导出 vsp3：{path}（{n} 个部件，{kb:,.0f} KB）")
+        self.data.append_log("info", f"导出 vsp3：{path}（{n} 个部件，{kb:,.0f} KB，"
+                                     f"回读自检 {res.get('verify_detail') or '-'}）")
+        self._show_export_done(path, res)
+
+    def _openvsp_exe(self):
+        """定位 vsp.exe：优先用内核实际加载的那套 OpenVSP，其次环境变量。"""
+        try:
+            root = (self.engine.geometry.sup.client.boot_info or {}).get("root") or ""
+        except Exception:                # noqa: BLE001
+            root = ""
+        if root:
+            cand = os.path.join(os.path.dirname(root.rstrip("\\/")), "vsp.exe")
+            if os.path.isfile(cand):
+                return cand
+        env = os.environ.get("FLYUI_OPENVSP_EXE", "")
+        return env if env and os.path.isfile(env) else ""
+
+    def _launch_openvsp(self, path):
+        exe = self._openvsp_exe()
+        if not exe:
+            QMessageBox.information(
+                self, "找不到 OpenVSP",
+                "没有定位到 vsp.exe。可直接在 OpenVSP 里「File → Open」打开：\n"
+                f"{path}\n\n若希望一键打开，设置环境变量 FLYUI_OPENVSP_EXE 指向 vsp.exe。")
+            return
+        try:
+            subprocess.Popen([exe, path])
+        except OSError as e:
+            QMessageBox.warning(self, "启动失败", f"{exe}\n{e}")
+
+    def _reveal(self, path):
+        try:
+            subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
+        except OSError:
+            pass
+
+    def _show_export_done(self, path, res):
+        """导出后给一个"立刻在 OpenVSP 里验一下"的入口。
+
+        用户报过"导出的 vsp3 打不开"，而在开发机上两套 OpenVSP 都能开。
+        差异多半在"用什么打开、什么时候打开"——所以这里直接把正确路径的
+        vsp.exe 拉起来，并把自检结果写清楚，避免再靠猜。
+        """
+        if os.environ.get("FLYUI_NO_MODAL") == "1":
+            return
+        box = QMessageBox(self)
+        box.setWindowTitle("导出完成")
+        box.setIcon(QMessageBox.Information)
+        box.setText(f"已写出 {os.path.basename(path)}\n"
+                    f"{res.get('geom_count', 0)} 个部件 · "
+                    f"{(res.get('bytes') or 0) / 1024.0:,.0f} KB")
+        box.setInformativeText(
+            "已用 OpenVSP 内核回读自检：%s\n"
+            "文件写在临时文件上、读完确认无误后才替换目标，"
+            "所以目标路径上不会是半截文件。" % (res.get("verify_detail") or "通过"))
+        b_open = box.addButton("用 OpenVSP 打开", QMessageBox.ActionRole)
+        b_dir = box.addButton("打开所在文件夹", QMessageBox.ActionRole)
+        box.addButton("关闭", QMessageBox.RejectRole)
+        box.exec()
+        if box.clickedButton() is b_open:
+            self._launch_openvsp(path)
+        elif box.clickedButton() is b_dir:
+            self._reveal(path)
 
     def _import_vsp3(self, path=None):
         """导入 .vsp3：反解成可编辑的参数模型，并把保真度如实摊开。"""

@@ -719,6 +719,9 @@ def _export_worker(ctx, progress, path=None):
         "bytes": info.get("bytes") or 0,
         "geoms": info.get("geoms") or [],
         "geom_count": info.get("geom_count") or 0,
+        # 内核侧写完后回读自检的结果：目标文件是否真能被 OpenVSP 加载
+        "verified": bool(info.get("verified")),
+        "verify_detail": info.get("verify_detail") or "",
         "revision": ctx.case.revision,
         "elapsed_ms": round((time.time() - t0) * 1000, 1),
     }

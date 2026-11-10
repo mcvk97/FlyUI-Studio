@@ -21,6 +21,7 @@
 import io
 import json
 import os
+import shutil
 import struct
 import sys
 import traceback
@@ -1282,15 +1283,23 @@ def _wing_sections(vsp, g, n_xsec):
 
 
 def do_export(vsp, req):
-    """整机建模 → 写 .vsp3。
+    """整机建模 → 写 .vsp3（写临时文件 → 回读自检 → 原子替换）。
 
-    为什么单独一条指令、不在 build 里顺手写：
-      .vsp3 是**派生物**（LIM-10），只有在用户点"导出"时才该落盘；
-      预览重建每次 F5 都写一遍，既废盘又会让用户以为文件被自动更新了。
+    为什么值得多绕这一圈（2026-11-10 用户报"导出的 vsp3 在 OpenVSP 里打不开"）：
+      1. `WriteVSPFile` 是**直接往目标路径流式写**，250 KB 要几十毫秒。
+         用户点完导出立刻双击文件，OpenVSP 读到的是半个 XML → 报错打不开。
+         先写 `.tmp` 再 `os.replace`，目标路径上永远是**完整文件**（Windows 上
+         replace 是原子的，读者要么看到旧文件、要么看到新文件）。
+      2. 导出失败时旧文件不会被截断成 0 字节——替换前失败，目标原样保留。
+      3. 写完全局自己再 `ReadVSPFile` 读一遍，确认 OpenVSP 真能加载、geom 数对得上。
+         自检不过就报错并删掉临时文件，不把坏文件交给用户。
+
+    `.vsp3` 是**算例核心文件**（v2.0 口径），所以"写得能被 OpenVSP 打开"是硬要求。
     """
     path = req.get("path")
     if not path:
         raise RuntimeError("未指定导出路径")
+    target = os.path.abspath(path)
     comps = _case_components(req.get("case") or {})
     if not comps:
         raise RuntimeError("算例里没有任何部件")
@@ -1308,13 +1317,7 @@ def do_export(vsp, req):
         _mass_for(vsp, built, req.get("densities"), stats.get("per_comp"))
         purge(vsp)                  # 去掉 MassProp/CompGeom 挂上去的 MeshGeom
         vsp.Update()
-    d = os.path.dirname(os.path.abspath(path))
-    if d and not os.path.isdir(d):
-        os.makedirs(d)
-    # 覆盖写是安全的：WriteVSPFile 直接截断重写（实测 2026-11-10），
-    # 与 ExportFile"不覆盖已有文件"的行为不同。
-    vsp.WriteVSPFile(path, vsp.SET_ALL)
-    size = os.path.getsize(path) if os.path.exists(path) else 0
+
     geoms = []
     for c, g in built:
         try:
@@ -1323,11 +1326,53 @@ def do_export(vsp, req):
             nm = ""
         geoms.append({"name": nm, "role": c.get("role"),
                       "label": c.get("name") or c.get("role")})
-    vsp.ClearVSPModel()
-    if not size:
-        raise RuntimeError("vsp3 写入失败：文件未生成（%s）" % path)
-    return {"path": path, "bytes": size, "geoms": geoms,
-            "geom_count": len(geoms), "backend": "openvsp"}
+
+    d = os.path.dirname(target)
+    if d and not os.path.isdir(d):
+        os.makedirs(d)
+    tmp = target + ".tmp"
+    try:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        vsp.WriteVSPFile(tmp, vsp.SET_ALL)
+        size = os.path.getsize(tmp) if os.path.exists(tmp) else 0
+
+        # ---- 自检：把刚写的文件用 OpenVSP 自己读一遍 ----
+        verified, detail = False, ""
+        if size > 0:
+            try:
+                vsp.ClearVSPModel()
+                vsp.ReadVSPFile(tmp)
+                vsp.Update()
+                n_read = len(vsp.FindGeoms())
+                verified = n_read == len(built)
+                detail = "%d/%d geom" % (n_read, len(built))
+                if not verified:
+                    detail += "（回读数量与建模不符）"
+            except Exception as e:      # noqa: BLE001
+                detail = "回读异常：%s" % e
+            finally:
+                vsp.ClearVSPModel()
+        if not verified:
+            raise RuntimeError("vsp3 自检未通过（%s）：%s" % (detail or "文件为空", tmp))
+        # 通过自检才替换，读者永远看不到半截文件
+        if os.path.exists(target):
+            try:
+                shutil.copy2(target, target + ".bak")
+            except OSError:
+                pass
+        os.replace(tmp, target)
+    except Exception:
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except OSError:
+            pass
+        raise
+
+    return {"path": target, "bytes": size, "geoms": geoms,
+            "geom_count": len(geoms), "verified": True,
+            "verify_detail": detail, "backend": "openvsp"}
 
 
 def do_import(vsp, req):

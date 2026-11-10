@@ -101,35 +101,40 @@ def main():
 
         res = st.get("result") or {}
         geoms = res.get("geoms") or []
-        step(2, "部件数与算例一致", len(geoms) == n_comp,
+        # 写后自检：内核回读确认过才算导出成功（2026-11-10 用户报"打不开"后加的）
+        step(2, "导出结果带回读自检标记", bool(res.get("verified")),
+             "verified=%s（%s）" % (res.get("verified"), res.get("verify_detail")))
+        tmps = [f for f in os.listdir(os.path.dirname(target)) if f.endswith(".tmp")]
+        step(3, "目标目录无 .tmp 残留（原子替换）", not tmps, "残留 %d 个" % len(tmps))
+        step(4, "部件数与算例一致", len(geoms) == n_comp,
              "vsp3 %d / 算例 %d" % (len(geoms), n_comp))
 
         names = [g.get("name") for g in geoms]
         keep = all(n and ("_" in n) for n in names) and len(set(names)) == len(names)
-        step(3, "部件名唯一且可辨认（c{i}_{role}）", keep, "、".join(names))
+        step(5, "部件名唯一且可辨认（c{i}_{role}）", keep, "、".join(names))
 
         # ---- 4 文件确实是 OpenVSP 工程（XML + 版本号）----
         with open(target, "rb") as fh:
             head = fh.read(200)
-        step(4, "文件是 OpenVSP 工程（XML/Vsp_Geometry）",
+        step(6, "文件是 OpenVSP 工程（XML/Vsp_Geometry）",
              head.startswith(b"<?xml") and b"Vsp_Geometry" in head,
              repr(head[:48]))
 
         # ---- 5 覆盖写（同名再导一次不应失败）----
         r = eng.call("export.vsp3", {"path": target})
         st2 = wait(eng, r["result"]["task_id"]) if r["ok"] else {"state": "submit-failed"}
-        step(5, "同名文件可覆盖写出", st2["state"] == "succeeded",
+        step(7, "同名文件可覆盖写出", st2["state"] == "succeeded",
              "state=%s" % st2["state"])
 
         # ---- 6 回读：几何量不漂 ----
         info = eng.geometry.import_vsp3(target)
-        step(6, "OpenVSP 能回读该文件", (info.get("count") or 0) == n_comp,
+        step(8, "OpenVSP 能回读该文件", (info.get("count") or 0) == n_comp,
              "回读 %s 个 geom" % info.get("count"))
 
         # ---- 7 反解成参数模型 ----
         r = eng.call("import.vsp3", {"path": target})
         ok = r["ok"] and r["result"].get("mapped") == n_comp
-        step(7, "反解为参数模型（部件齐全）", ok,
+        step(9, "反解为参数模型（部件齐全）", ok,
              (r["result"].get("mapped") if r["ok"] else r["error"].get("message")) or "")
         if not ok:
             return finish(eng)
@@ -142,7 +147,7 @@ def main():
             d = rel(env0[k], env1[k])
             if d > worst:
                 worst, worst_k = d, k
-        step(8, "往返后外形包络一致（≤0.1%）", worst <= TOL_GEOM,
+        step(10, "往返后外形包络一致（≤0.1%）", worst <= TOL_GEOM,
              "%s 最差 %.4f%%（%.3f → %.3f）" % (worst_k, worst * 100,
                                               env0.get(worst_k, 0), env1.get(worst_k, 0)))
 
@@ -156,7 +161,7 @@ def main():
                           v, vol1[i][1]))
         diffs.sort(reverse=True)
         worst = diffs[0] if diffs else (0.0, "-", 0, 0)
-        step(9, "往返后逐件体积一致（≤0.1%）", worst[0] <= TOL_GEOM,
+        step(11, "往返后逐件体积一致（≤0.1%）", worst[0] <= TOL_GEOM,
              "%s %.4f%%（%.4f → %.4f）" % (worst[1], worst[0] * 100, worst[2], worst[3]))
 
         # ---- 10 逐参数一致 ----
@@ -175,14 +180,14 @@ def main():
                         bad.append("%s#%d.%s %.6f≠%.6f" % (role, i + 1, k, v, w))
                 elif v != w:
                     bad.append("%s#%d.%s %r≠%r" % (role, i + 1, k, v, w))
-        step(10, "往返后参数逐项一致", not bad,
+        step(12, "往返后参数逐项一致", not bad,
              "一致" if not bad else "；".join(bad[:4]))
 
         # ---- 11 密度随文件带入（否则质量会差 20%）----
         mass1 = again.get("mass") or {}
         mass0 = base.get("mass") or {}
         a, b = mass0.get("total_mass_kg") or 0.0, mass1.get("total_mass_kg") or 0.0
-        step(11, "往返后总质量一致（密度随文件带入）",
+        step(13, "往返后总质量一致（密度随文件带入）",
              a > 0 and rel(a, b) <= TOL_GEOM,
              "%.1f → %.1f kg（Δ%+.3f%%）" % (a, b, (b - a) / max(a, 1e-9) * 100))
 
@@ -191,7 +196,7 @@ def main():
         with open(bogus, "w", encoding="utf-8") as fh:
             json.dump({"hello": 1}, fh)
         r = eng.call("case.open", {"path": bogus})
-        step(12, "打开非算例 JSON 有明确提示",
+        step(14, "打开非算例 JSON 有明确提示",
              (not r["ok"]) and "算例" in (r["error"].get("message") or ""),
              (r["error"].get("message") if not r["ok"] else "竟然打开了"))
     finally:

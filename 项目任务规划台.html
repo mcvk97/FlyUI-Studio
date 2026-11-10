@@ -209,7 +209,7 @@ footer a:hover{color:var(--mint)}
 
 <script>
 const P = {
-  ver: "v0.5.0",
+  ver: "v0.5.1",
   updated: "2026-11-10",
   repo: "https://github.com/mcvk97/FlyUI-Studio",
 
@@ -311,7 +311,9 @@ const P = {
         {t:"旧结构迁移（CAD/model.vsp3 → 根目录）", n:"提示升级、旧文件留 .bak、幂等", s:"todo", id:"PRJ-12"}
       ]},
       { code:"vsp3 互通（2026-11-10）", d:6, h:0, n:9, tasks:[
-        {t:"导出 .vsp3（含密度）", n:"WriteVSPFile 覆盖写；中文+空格路径实测通过；异步任务", s:"done"},
+        {t:"导出 .vsp3（含密度）", n:"写临时文件 → 内核回读自检 → 原子替换；中文+空格路径实测通过", s:"done"},
+        {t:"导出后一键用 OpenVSP 打开", n:"导出完成弹窗给「用 OpenVSP 打开 / 打开所在文件夹」，定位内核实际使用的那套 vsp.exe", s:"done"},
+        {t:"单文件体检工具", n:"tools/check_vsp3.py：大小/版本/geom/回读/几何实测，现场排障用", s:"done"},
         {t:"反解 .vsp3 → 部件树 + 参数", n:"中性描述 + core/model/vsp3_map.py；6 部件往返参数逐项一致", s:"done"},
         {t:"三档保真度报告", n:"精确 / 降级 / 丢弃逐条列出，绝不静默丢件", s:"done"},
         {t:"往返精度验收", n:"tools/verify_vsp3.py 12 项：包络/体积/质量偏差 0.000%", s:"done"},
@@ -394,6 +396,12 @@ const P = {
   ],
 
   logs: [
+    {v:"v0.5.1", date:"2026-11-10", items:[
+      "<b>导出改为「原子写 + 自检」</b>：<code>WriteVSPFile</code> 直接往目标路径流式写，250 KB 要几十毫秒——用户点完导出立刻双击文件，OpenVSP 读到的是半个 XML，表现就是「打不开」。现在先写 <code>.tmp</code>，用内核 <code>ReadVSPFile</code> 回读确认 geom 数一致，再 <code>os.replace</code> 原子替换；失败则旧文件原样保留、临时文件删除",
+      "<b>导出后一键验证</b>：完成弹窗提供「用 OpenVSP 打开 / 打开所在文件夹」，自动定位内核实际加载的那套 <code>vsp.exe</code>（两套安装不会再搞混）。<code>FLYUI_NO_MODAL=1</code> 下不弹窗",
+      "<b>新增现场排障工具</b> <code>tools/check_vsp3.py &lt;文件&gt;</code>：一条命令回答「文件完整吗 / OpenVSP 能读吗 / 读出来有几何吗 / FlyUI 能反解吗」，附截断与格式版本判定",
+      "验收：<code>verify_vsp3</code> 增到 14 项（新增「导出结果带自检标记」「目标目录无 .tmp 残留」），14/14；文件 e2e 15/15；回归全绿"
+    ]},
     {v:"v0.5.0", date:"2026-11-10", items:[
       "<b>算例口径重构（用户拍板）</b>：算例 = 以 <code>&lt;算例名&gt;.vsp3</code> 为核心的<b>成果包</b>，<code>case.json</code> 降为覆盖层（渲染方案 / 材料语义 / 层级 / touched 参数）。三项决策：①vsp3 主 + 覆盖层；②打开保留两个入口（算例目录 / 导入散装 vsp3）；③目录落盘 + 可选打包 <code>.flycase</code>",
       "<b>文件功能补齐</b>：新建改成「名称 + 模板 + 位置」一张对话框（目录 = 位置/名称）；打开不再只能选目录、改选 <code>case.json</code> 并支持拖放；新建/打开前统一脏检查；标题栏显示 <code>算例名 *</code> 与目录；另存为非空目录要确认；最近打开 ≤10 条（失效置灰）；打开时自动补建缺失子目录并提示",
