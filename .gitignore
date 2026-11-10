@@ -28,6 +28,9 @@ src/v0.2/mapping_report.json
 src/v0.2/flyui/shots/*.png
 
 # ---- OpenVSP 直接导出的临时结果 ----
+.vsptime
+*.vsp3.tmp
+*.vsp3.bak
 Unnamed_CompGeom.*
 src/v0.2/flyui/tools/probe_result.json
 
