@@ -1092,22 +1092,19 @@ def _num(v):
         return None
 
 
-def do_build(vsp, req, tmpdir):
-    case = req.get("case") or {}
-    quality = req.get("quality") or "standard"
-    # 算例的落盘结构是 {model: {components: [...]}}，顶层也可能直接给，
-    # 两种都收——协议不该逼上层改数据模型。
-    comps = case.get("components") or (case.get("model") or {}).get("components") or []
-    if not comps:
-        raise RuntimeError("算例里没有任何部件")
+def _case_components(case):
+    """算例的落盘结构是 {model: {components: [...]}}，顶层也可能直接给，
+    两种都收——协议不该逼上层改数据模型。"""
+    return (case.get("components")
+            or (case.get("model") or {}).get("components") or [])
 
-    # 尾翼靠力臂定位，需要主翼的气动中心做基准；先扫一遍取出来
-    ref = {}
-    for c in comps:
-        if c.get("role") == "main_wing":
-            ref["wing_ac"] = _wing_ac(c.get("params") or {})
 
-    # ---- 第一步：整机一次建完，跑分析拿权威面积/体积 ----
+def _build_all(vsp, comps, ref):
+    """按算例顺序把整机建出来（**不清场**，调用方负责）。
+
+    建模顺序、命名、Update 时机只有这一处，导出 .vsp3 与重建共用，
+    避免"预览是这套几何、导出是另一套几何"。
+    """
     vsp.ClearVSPModel()
     hits_all = {}
     built = []
@@ -1124,6 +1121,24 @@ def do_build(vsp, req, tmpdir):
         hits_all[c.get("id") or role] = hits
         built.append((c, g))
     vsp.Update()
+    return built, hits_all
+
+
+def do_build(vsp, req, tmpdir):
+    case = req.get("case") or {}
+    quality = req.get("quality") or "standard"
+    comps = _case_components(case)
+    if not comps:
+        raise RuntimeError("算例里没有任何部件")
+
+    # 尾翼靠力臂定位，需要主翼的气动中心做基准；先扫一遍取出来
+    ref = {}
+    for c in comps:
+        if c.get("role") == "main_wing":
+            ref["wing_ac"] = _wing_ac(c.get("params") or {})
+
+    # ---- 第一步：整机一次建完，跑分析拿权威面积/体积 ----
+    built, hits_all = _build_all(vsp, comps, ref)
     stats = analyze(vsp)
     # 质量属性也一并在整机模型上取：MassProp 只要 50 ms 左右，
     # 而它比自研积分权威（以 OpenVSP 为准）。密度从 req 传，缺省就不跑。
@@ -1167,6 +1182,191 @@ def do_build(vsp, req, tmpdir):
         "param_missed": missed,
         "backend": "openvsp",
     }
+
+
+# ---------------------------------------------------------------- 文件（vsp3）
+
+def _geom_parm_dump(vsp, g):
+    """把一个 geom 的全部数值参数按「组 → 名 → 值」摊平。
+
+    反解要靠它：OpenVSP 的参数几百个，硬写白名单等于把映射表钉死在
+    内核里，改一次参数就要改两处。这里全量导出，映射规则留给上层
+    （core/model/vsp3_map.py），内核只管"原样读出来"。
+    同名参数（逐截面重复）取第一个，其余忽略——同组内同名本身就不可区分。
+    """
+    out = {}
+    try:
+        ids = vsp.GetGeomParmIDs(g)
+    except Exception:                   # noqa: BLE001
+        return out
+    for pid in ids:
+        try:
+            grp = vsp.GetParmGroupName(pid)
+            nm = vsp.GetParmName(pid)
+            val = vsp.GetParmVal(pid)
+        except Exception:               # noqa: BLE001
+            continue
+        if not grp or not nm:
+            continue
+        slot = out.setdefault(grp, {})
+        if nm in slot:                  # 同组同名（多 PID）：保留首个
+            continue
+        try:
+            slot[nm] = float(val)
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def _geom_xsec_dump(vsp, g):
+    """逐截面导出：形状码 + 宽高 + 截面曲线参数（翼型厚度/弯度就藏在这里）。"""
+    rows = []
+    try:
+        nsurf = vsp.GetNumXSecSurfs(g)
+    except Exception:                   # noqa: BLE001
+        return rows
+    for s in range(nsurf):
+        try:
+            surf = vsp.GetXSecSurf(g, s)
+            n = vsp.GetNumXSec(surf)
+        except Exception:               # noqa: BLE001
+            continue
+        for i in range(n):
+            try:
+                xid = vsp.GetXSec(surf, i)
+                row = {"surf": s, "i": i,
+                       "shape": int(vsp.GetXSecShape(xid)),
+                       "width": round(float(vsp.GetXSecWidth(xid)), 6),
+                       "height": round(float(vsp.GetXSecHeight(xid)), 6)}
+            except Exception:           # noqa: BLE001
+                continue
+            parms = {}
+            try:
+                for pid in vsp.GetXSecParmIDs(xid):
+                    nm = vsp.GetParmName(pid)
+                    if nm in parms:
+                        continue
+                    parms[nm] = round(float(vsp.GetParmVal(pid)), 6)
+            except Exception:           # noqa: BLE001
+                pass
+            row["parms"] = parms
+            rows.append(row)
+    return rows
+
+
+WING_SECTION_PARM = ("Span", "Root_Chord", "Tip_Chord", "Sweep", "Dihedral", "Twist")
+
+
+def _wing_sections(vsp, g, n_xsec):
+    """翼面逐段参数（组名 XSec_1..XSec_n）。
+
+    为什么不能靠 _geom_parm_dump：逐段参数挂在 XSecSurf 上，
+    geom 容器的参数列表里同名键只保留第一个（永远只有第 1 段），
+    多段机翼反解出来会变成"每段都和根段一样"。
+    """
+    out = []
+    for s in range(1, max(0, n_xsec)):
+        grp = "XSec_%d" % s
+        row = {"index": s}
+        got = False
+        for nm in WING_SECTION_PARM:
+            try:
+                row[nm] = round(float(vsp.GetParmVal(g, nm, grp)), 6)
+                got = True
+            except Exception:           # noqa: BLE001
+                continue
+        if not got:
+            break
+        out.append(row)
+    return out
+
+
+def do_export(vsp, req):
+    """整机建模 → 写 .vsp3。
+
+    为什么单独一条指令、不在 build 里顺手写：
+      .vsp3 是**派生物**（LIM-10），只有在用户点"导出"时才该落盘；
+      预览重建每次 F5 都写一遍，既废盘又会让用户以为文件被自动更新了。
+    """
+    path = req.get("path")
+    if not path:
+        raise RuntimeError("未指定导出路径")
+    comps = _case_components(req.get("case") or {})
+    if not comps:
+        raise RuntimeError("算例里没有任何部件")
+    ref = {}
+    for c in comps:
+        if c.get("role") == "main_wing":
+            ref["wing_ac"] = _wing_ac(c.get("params") or {})
+
+    built, _hits = _build_all(vsp, comps, ref)
+    # 密度也写进 vsp3：不写的话文件里 Density 全是 1.0，
+    # 下游在 OpenVSP 里一跑 MassProp 就得到"每立方米一公斤"的假质量，
+    # 而且 FlyUI 再导入回来时质量会凭空差 20%（实测 GA 模板 12.9 t → 15.5 t）。
+    if req.get("densities"):
+        stats = analyze(vsp)
+        _mass_for(vsp, built, req.get("densities"), stats.get("per_comp"))
+        purge(vsp)                  # 去掉 MassProp/CompGeom 挂上去的 MeshGeom
+        vsp.Update()
+    d = os.path.dirname(os.path.abspath(path))
+    if d and not os.path.isdir(d):
+        os.makedirs(d)
+    # 覆盖写是安全的：WriteVSPFile 直接截断重写（实测 2026-11-10），
+    # 与 ExportFile"不覆盖已有文件"的行为不同。
+    vsp.WriteVSPFile(path, vsp.SET_ALL)
+    size = os.path.getsize(path) if os.path.exists(path) else 0
+    geoms = []
+    for c, g in built:
+        try:
+            nm = vsp.GetGeomName(g)
+        except Exception:               # noqa: BLE001
+            nm = ""
+        geoms.append({"name": nm, "role": c.get("role"),
+                      "label": c.get("name") or c.get("role")})
+    vsp.ClearVSPModel()
+    if not size:
+        raise RuntimeError("vsp3 写入失败：文件未生成（%s）" % path)
+    return {"path": path, "bytes": size, "geoms": geoms,
+            "geom_count": len(geoms), "backend": "openvsp"}
+
+
+def do_import(vsp, req):
+    """读 .vsp3 → 中性描述（不含任何 FlyUI 参数语义）。
+
+    反解放在上层做：内核只回答"文件里有什么几何、参数是多少"，
+    避免把 FlyUI 的 role/参数命名规则拖进 C++ 进程的脚本里。
+    """
+    path = req.get("path")
+    if not path or not os.path.isfile(path):
+        raise RuntimeError("vsp3 文件不存在：%s" % path)
+    vsp.ClearVSPModel()
+    vsp.ReadVSPFile(path)
+    vsp.Update()
+    geoms = []
+    for i, g in enumerate(vsp.FindGeoms()):
+        try:
+            gtype = vsp.GetGeomTypeName(g)
+        except Exception:               # noqa: BLE001
+            gtype = "Unknown"
+        try:
+            gname = vsp.GetGeomName(g)
+        except Exception:               # noqa: BLE001
+            gname = ""
+        xsecs = _geom_xsec_dump(vsp, g)
+        row = {
+            "index": i,
+            "name": gname,
+            "type": gtype,
+            "params": _geom_parm_dump(vsp, g),
+            "xsecs": xsecs,
+        }
+        if (gtype or "").lower() == "wing" and xsecs:
+            row["sections"] = _wing_sections(vsp, g, len(xsecs))
+        geoms.append(row)
+    info = {"path": path, "version": vsp.GetVSPVersion(),
+            "geoms": geoms, "count": len(geoms)}
+    vsp.ClearVSPModel()
+    return info
 
 
 # ---------------------------------------------------------------- 主循环
@@ -1511,6 +1711,10 @@ def main():
                 ch.send({"v": 1, "id": rid, "ok": True, "result": do_massprop(vsp, req)})
             elif cmd == "clearance":
                 ch.send({"v": 1, "id": rid, "ok": True, "result": do_clearance(vsp, req)})
+            elif cmd == "export":
+                ch.send({"v": 1, "id": rid, "ok": True, "result": do_export(vsp, req)})
+            elif cmd == "import":
+                ch.send({"v": 1, "id": rid, "ok": True, "result": do_import(vsp, req)})
             elif cmd == "shutdown":
                 ch.send({"v": 1, "id": rid, "ok": True, "result": {"bye": True}})
                 break

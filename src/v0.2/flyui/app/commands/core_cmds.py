@@ -84,23 +84,41 @@ def _save(ctx, path):
 
 @command("case.open", summary="打开算例",
          params={"path": Param(str, required=True, desc="case.json 路径或算例目录")},
-         returns={"id": str, "revision": int, "components": int, "recovered": bool})
+         returns={"id": str, "revision": int, "components": int,
+                  "recovered": bool, "repaired": list})
 def cmd_case_open(ctx, path):
     repo = _repo(ctx)
     recovered = False
     try:
         case = repo.load(path)
     except CommandError as e:
-        if e.code != "E_IO":
+        # 只有"文件在但坏了"才尝试 .bak 恢复；选错文件/路径不存在直接报原错
+        if e.code != "E_IO" or (e.detail or {}).get("kind") != "corrupt":
             raise
         case = repo.recover(path)
         recovered = True
         ctx.log("warn", "case.json 读取失败，已从备份恢复")
     ctx.case = case
     _undo(ctx).clear()
+    # FR-PRJ-02：目录结构缺失时自动补建并**告知**。
+    # 补建而不报错，是因为缺 CAD/ 不影响打开；但一声不响地补，
+    # 用户下次导出时又会以为"文件凭空出现"。
+    repaired = []
+    if case.source_path and os.path.isdir(case.source_path):
+        for sub in CASE_SUBDIRS:
+            d = os.path.join(case.source_path, sub)
+            if not os.path.isdir(d):
+                try:
+                    os.makedirs(d, exist_ok=True)
+                    repaired.append(sub)
+                except OSError:
+                    pass
+    if repaired:
+        ctx.log("warn", "已补建缺失目录：%s" % "、".join(repaired))
     ctx.emit("case.opened", case.summary())
     return {"id": case.id, "revision": case.revision,
-            "components": len(case.components), "recovered": recovered}
+            "components": len(case.components), "recovered": recovered,
+            "repaired": repaired}
 
 
 @command("case.save", summary="保存算例",
@@ -656,6 +674,102 @@ def _build_worker(ctx, progress):
          returns={"task_id": str, "state": str})
 def cmd_model_build(ctx):
     raise RuntimeError("异步命令由分发器处理，不会直接进入 handler")
+
+
+# ---------------------------------------------------------------- 文件：vsp3 导出 / 导入
+
+def _default_vsp3_path(case):
+    if not case.source_path:
+        raise CommandError("算例尚未保存，无法确定导出位置", code="E_PARAM_MISSING",
+                           fix="先保存算例，或在导出时指定文件路径")
+    return os.path.join(case.source_path, "CAD", "model.vsp3")
+
+
+@command("export.vsp3", summary="导出 OpenVSP 工程 .vsp3（异步）", async_=True,
+         params={"path": Param(str, required=False, default=None,
+                               desc="目标 .vsp3 路径；留空写到 <算例>/CAD/model.vsp3")},
+         returns={"task_id": str, "state": str})
+def cmd_export_vsp3(ctx, path):
+    raise RuntimeError("异步命令由分发器处理，不会直接进入 handler")
+
+
+def _export_worker(ctx, progress, path=None):
+    """异步导出：整机重建一次 → 写 .vsp3。
+
+    .vsp3 是派生物（LIM-10）：**每次导出都从头重建**，绝不复制上一次的
+    缓存文件，否则参数改了而 vsp3 没跟着变，下游拿到的是旧几何。
+    """
+    _ensure_ctx(ctx)
+    t0 = time.time()
+    backend = (ctx.config or {}).get("geometry_backend")
+    if backend is None or not hasattr(backend, "export_vsp3"):
+        raise CommandError("当前几何后端不支持导出 .vsp3",
+                           code="E_BACKEND_UNAVAILABLE",
+                           fix="切换到 OpenVSP 后端（默认）后重试")
+    target = path or _default_vsp3_path(ctx.case)
+    progress(15, "建立整机模型")
+    info = backend.export_vsp3(ctx.case, target)
+    progress(95, "写入完成")
+    ctx.log("info", "导出 .vsp3：%s（%d 个部件 · %.0f KB）" % (
+        info.get("path"), info.get("geom_count") or 0,
+        (info.get("bytes") or 0) / 1024.0))
+    return {
+        "kind": "export.vsp3",
+        "path": info.get("path"),
+        "bytes": info.get("bytes") or 0,
+        "geoms": info.get("geoms") or [],
+        "geom_count": info.get("geom_count") or 0,
+        "revision": ctx.case.revision,
+        "elapsed_ms": round((time.time() - t0) * 1000, 1),
+    }
+
+
+@command("import.vsp3", summary="导入 OpenVSP 工程（反解为参数模型）",
+         params={
+             "path": Param(str, required=True, desc=".vsp3 文件路径"),
+             "save_to": Param(str, required=False, default=None,
+                              desc="导入后落盘目录；留空则只进内存"),
+         },
+         returns={"id": str, "name": str, "revision": int, "mapped": int,
+                  "dropped": list, "notes": list})
+def cmd_import_vsp3(ctx, path, save_to):
+    """读 .vsp3 → 参数模型。
+
+    反解只承诺"能对上的参数保持原值"：对不上的（自定义截面曲线、
+    非 NACA 翼型、叠层几何）逐条记进 notes，绝不静默丢件。
+    """
+    backend = (ctx.config or {}).get("geometry_backend")
+    if backend is None or not hasattr(backend, "import_vsp3"):
+        raise CommandError("当前几何后端不支持导入 .vsp3",
+                           code="E_BACKEND_UNAVAILABLE",
+                           fix="切换到 OpenVSP 后端（默认）后重试")
+    fp = os.path.abspath(path)
+    if not os.path.isfile(fp):
+        raise CommandError("文件不存在：%s" % fp, code="E_IO", detail={"path": fp},
+                           fix="确认路径拼写后重试")
+    info = backend.import_vsp3(fp)
+    if not info.get("count"):
+        raise CommandError("该 .vsp3 里没有可用几何", code="E_PARAM_RANGE",
+                           detail={"path": fp}, fix="确认文件是 OpenVSP 工程且含几何")
+    from core.model.vsp3_map import map_descriptor
+    case, report = map_descriptor(info)
+    case.name = os.path.splitext(os.path.basename(fp))[0] or "导入算例"
+    case.created_at = ctx.clock.now_iso() if ctx.clock else ""
+    case.updated_at = case.created_at
+    ctx.case = case
+    _undo(ctx).clear()
+    ctx.bump_revision()
+    if save_to:
+        _save(ctx, os.path.abspath(save_to))
+    ctx.emit("case.opened", case.summary())
+    ctx.log("info", "导入 .vsp3：%s（映射 %d 个部件，跳过 %d）" % (
+        fp, report.get("mapped") or 0, len(report.get("dropped") or [])))
+    return {"id": case.id, "name": case.name, "revision": case.revision,
+            "components": len(case.components),
+            "mapped": report.get("mapped") or 0,
+            "dropped": report.get("dropped") or [],
+            "notes": report.get("notes") or [],
+            "path": case.source_path}
 
 
 # ---------------------------------------------------------------- edit.*

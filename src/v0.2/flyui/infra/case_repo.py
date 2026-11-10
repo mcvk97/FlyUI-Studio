@@ -38,6 +38,13 @@ class JsonCaseRepository:
     def load(self, path):
         fp = _case_path(path)
         data = self._read(fp)
+        if not isinstance(data, dict) or "model" not in data:
+            # 用户完全可能把一个普通 .json 拖进来：这不是"损坏"，
+            # 而是选错了文件，提示要说清是选错了而不是文件坏了。
+            raise CommandError(
+                f"这不是 FlyUI 算例文件：{os.path.basename(fp)}",
+                code="E_IO", detail={"path": fp, "kind": "not_case"},
+                fix="选择算例目录下的 case.json，或改用「导入 OpenVSP 工程」")
         case = Case.from_dict(data)
         case.source_path = os.path.dirname(fp)
         case.saved_revision = case.revision
@@ -46,13 +53,18 @@ class JsonCaseRepository:
     def _read(self, fp):
         if not os.path.exists(fp):
             raise CommandError(f"文件不存在：{fp}", code="E_IO",
-                               detail={"path": fp}, fix="确认路径拼写，或新建算例")
+                               detail={"path": fp, "kind": "missing"},
+                               fix="确认路径拼写，或新建算例")
         try:
             with open(fp, "r", encoding="utf-8") as f:
                 return json.load(f)
         except (json.JSONDecodeError, UnicodeDecodeError) as e:
+            # kind=corrupt 是"文件在、但内容坏了"，只有这种才该走 .bak 恢复；
+            # 选错文件（普通 JSON）不能也去恢复，否则用户看到的是
+            # "没有可用的备份文件"，完全答非所问。
             raise CommandError(f"算例文件已损坏：{os.path.basename(fp)}",
-                               code="E_IO", detail={"path": fp, "reason": str(e)},
+                               code="E_IO",
+                               detail={"path": fp, "reason": str(e), "kind": "corrupt"},
                                fix="可用“从备份恢复”找回上一次保存的内容")
         except OSError as e:
             raise CommandError(f"无法读取文件：{e.strerror}", code="E_IO",

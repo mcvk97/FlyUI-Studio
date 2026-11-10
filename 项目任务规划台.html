@@ -39,7 +39,7 @@ header{border-bottom:1px solid var(--line);background:rgba(255,255,255,.92);
 .sub em{font-style:normal;color:var(--tx2)}
 
 /* ── 阶段 ── */
-.stages{display:grid;grid-template-columns:repeat(7,1fr);gap:8px;margin-bottom:26px}
+.stages{display:grid;grid-template-columns:repeat(8,1fr);gap:8px;margin-bottom:26px}
 @media(max-width:880px){.stages{grid-template-columns:repeat(4,1fr)}}
 .sg{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 11px 9px;
   box-shadow:0 1px 2px rgba(16,32,48,.03)}
@@ -171,7 +171,7 @@ footer a:hover{color:var(--mint)}
 </header>
 
 <div class="wrap">
-  <div class="sub"><em>OpenVSP 做底层几何计算内核，FlyUI Studio 提供上层专业设计能力。</em></div>
+  <div class="sub"><em>OpenVSP 做底层几何计算内核，FlyUI Studio 提供上层专业设计能力。</em><span>·</span><em>一个算例 = 一份以 <code>.vsp3</code> 为核心的成果包</em></div>
 
   <div class="stages" id="stages"></div>
 
@@ -202,23 +202,24 @@ footer a:hover{color:var(--mint)}
   </details>
 
   <footer>
-    <span>FlyUI Studio · 作者 McvK · 依据 需求规格书 v1.4</span>
+    <span>FlyUI Studio · 作者 McvK · 依据 需求规格书 v1.5 / 产品逻辑定义 v2.0</span>
     <span class="mono">改本文件顶部 P 数据块即可更新</span>
   </footer>
 </div>
 
 <script>
 const P = {
-  ver: "v0.4.7",
-  updated: "2026-11-08",
+  ver: "v0.5.0",
+  updated: "2026-11-10",
   repo: "https://github.com/mcvk97/FlyUI-Studio",
 
   stages: [
     {id:"M0",   name:"技术验证", pct:100, s:"done"},
     {id:"M1",   name:"界面骨架", pct:100, s:"done"},
     {id:"M2",   name:"参数化",   pct:100, s:"done"},
-    {id:"M3",   name:"几何校验", pct:65,  s:"act"},
+    {id:"M3",   name:"几何校验", pct:70,  s:"act"},
     {id:"M3.5", name:"映射对齐", pct:100, s:"done"},
+    {id:"M3.6", name:"vsp3 互通", pct:72, s:"act"},
     {id:"M4",   name:"报告生成", pct:0,   s:""},
     {id:"M5",   name:"收口交付", pct:0,   s:""}
   ],
@@ -294,11 +295,29 @@ const P = {
         {t:"逐站位垂向偏心", n:"ZLocPercent 逐站位可写，此前是空转参数，现已接通", s:"done"},
         {t:"截面增删复制", n:"命令层 model.insertSection / removeSection / copySection", s:"done"}
       ]},
-      { code:"项目管理", d:2, h:4, n:8, tasks:[
-        {t:"算例存档读写", n:"重开数值一致", s:"done"},
-        {t:"复制与撤销重做", n:"快照式 50 步，Ctrl+Z 顺序正确", s:"done"},
-        {t:"空白模板与另存为", n:"目录结构与已有产物一并复制", s:"doing"},
-        {t:"五层架构 + 42 条命令", n:"命令 / 引擎 / 异步任务 / 事件", s:"doing"}
+      { code:"项目管理", d:4, h:3, n:13, tasks:[
+        {t:"算例存档读写 / 复制与撤销重做", n:"快照式 50 步；重开数值一致", s:"done"},
+        {t:"新建算例（名称+模板+位置）", n:"目录 = 位置/名称；一张对话框填完；非空目录二次确认", s:"done"},
+        {t:"打开算例（选 case.json）", n:"不再只能选目录；拖放 .json/.vsp3 直接打开", s:"done"},
+        {t:"脏检查与标题栏", n:"标题 = 算例名 * + 目录；新建/打开前问保存/放弃/取消", s:"done"},
+        {t:"另存为 + 最近打开（≤10）", n:"非空目录确认；失效条目置灰标明缺失", s:"done"},
+        {t:"目录补建与错误分型", n:"缺 CAD/Check/Report/log 自动补并提示；损坏/选错文件分开提示", s:"done"},
+        {t:"五层架构 + 45 条命令", n:"命令 / 引擎 / 异步任务 / 事件；异步 args 用闭包包进任务", s:"done"},
+        {t:"新建即写出核心 vsp3", n:"目标态：新建完成时目录里就有可打开的 vsp3", s:"todo", id:"PRJ-02"},
+        {t:"保存双写（vsp3 + case.json）", n:"目标态：保存先重建再写回，禁止复制旧文件", s:"todo", id:"PRJ-05"},
+        {t:"打开优先读 vsp3 + touched 合并", n:"目标态：touched 键用 FlyUI 记录，其余用 vsp3 反解值", s:"todo", id:"PRJ-03"},
+        {t:"核心 vsp3 落在根目录并与算例同名", n:"目标态：替代现在的 CAD/model.vsp3", s:"todo", id:"PRJ-09"},
+        {t:".flycase 打包 / 解包", n:"单文件 zip，拖入即整体打开", s:"todo", id:"PRJ-11"},
+        {t:"旧结构迁移（CAD/model.vsp3 → 根目录）", n:"提示升级、旧文件留 .bak、幂等", s:"todo", id:"PRJ-12"}
+      ]},
+      { code:"vsp3 互通（2026-11-10）", d:6, h:0, n:9, tasks:[
+        {t:"导出 .vsp3（含密度）", n:"WriteVSPFile 覆盖写；中文+空格路径实测通过；异步任务", s:"done"},
+        {t:"反解 .vsp3 → 部件树 + 参数", n:"中性描述 + core/model/vsp3_map.py；6 部件往返参数逐项一致", s:"done"},
+        {t:"三档保真度报告", n:"精确 / 降级 / 丢弃逐条列出，绝不静默丢件", s:"done"},
+        {t:"往返精度验收", n:"tools/verify_vsp3.py 12 项：包络/体积/质量偏差 0.000%", s:"done"},
+        {t:"渲染方案落盘（case.json.render）", n:"显示模式/边界/标注/密度/主题/相机，现在关掉即丢", s:"todo", id:"IO-09"},
+        {t:"外部修改识别（SHA-256）", n:"文件在 FlyUI 之外被改过时提示并让用户选", s:"todo", id:"IO-09b"},
+        {t:"分件 STL/OBJ 与 STEP", n:"逐件清场导出；STEP 仍待第三方验证", s:"todo", id:"EXP-02"}
       ]},
       { code:"设计检查", d:18, h:0, n:23, tasks:[
         {t:"基础几何量 A1–A5", n:"湿面积 / 封闭体积 / 包围盒 / 退化面 / 逐件明细", s:"done"},
@@ -358,7 +377,10 @@ const P = {
     {t:"短舱 Y 位置与翼展联动", n:"3D 里短舱落在翼尖外侧，实测离机身 2.2 m", r:"待定"},
     {t:"默认模板尾翼力臂", n:"平尾后缘伸出机尾 0.22 m、垂尾 0.57 m，数值由你定", r:"待定"},
     {t:"版本档位（免费 / 专业 / 企业）", n:"Q-14，决定功能矩阵与授权验收口径", r:"待定"},
-    {t:"参数数据库的数据来源", n:"你提供，还是按公开资料整理后你审？未定前不编数据", r:"待定"}
+    {t:"参数数据库的数据来源", n:"你提供，还是按公开资料整理后你审？未定前不编数据", r:"待定"},
+    {t:"分件 STL/OBJ 与 STEP 的优先级", n:"vsp3 已可交付；下一步是先做分件网格（下游常用）还是先攻 STEP（风险在曲面质量）", r:"待定"},
+    {t:"渲染方案存哪", n:"放 case.json 的 render 段（简单）还是独立 render.json（可直接拷给别的算例）", r:"待定"},
+    {t:"老算例升级策略", n:"打开旧结构时一律询问升级，还是默认静默升级只留 .bak", r:"待定"}
   ],
 
   risks: [
@@ -372,6 +394,16 @@ const P = {
   ],
 
   logs: [
+    {v:"v0.5.0", date:"2026-11-10", items:[
+      "<b>算例口径重构（用户拍板）</b>：算例 = 以 <code>&lt;算例名&gt;.vsp3</code> 为核心的<b>成果包</b>，<code>case.json</code> 降为覆盖层（渲染方案 / 材料语义 / 层级 / touched 参数）。三项决策：①vsp3 主 + 覆盖层；②打开保留两个入口（算例目录 / 导入散装 vsp3）；③目录落盘 + 可选打包 <code>.flycase</code>",
+      "<b>文件功能补齐</b>：新建改成「名称 + 模板 + 位置」一张对话框（目录 = 位置/名称）；打开不再只能选目录、改选 <code>case.json</code> 并支持拖放；新建/打开前统一脏检查；标题栏显示 <code>算例名 *</code> 与目录；另存为非空目录要确认；最近打开 ≤10 条（失效置灰）；打开时自动补建缺失子目录并提示",
+      "<b>vsp3 导出</b>：新增内核 <code>export</code> 指令 + 异步命令 <code>export.vsp3</code>，整机重建后 <code>WriteVSPFile(SET_ALL)</code>。实测：<b>覆盖写可用</b>、<b>中文+空格路径可用</b>、中文部件名落盘转 XML 实体且回读一致；<b>必须带密度</b>，否则 OpenVSP 侧 MassProp 得 1 kg/m³、导回质量差 +20.6%",
+      "<b>vsp3 反解</b>：内核读文件出中性描述（类型/全量参数/逐截面/翼面逐段），<code>core/model/vsp3_map.py</code> 映射成参数模型。踩到的坑：Pod 的 <code>FineRatio</code> 是长度/<b>半径</b>；翼面逐段参数挂在 <code>XSec_s</code> 组（<code>GetGeomParmIDs</code> 只给第 1 段）；机身逐站位键<b>从 1 起</b>（按 0 起写体积累 +34%）；对称翼型要拼成 <code>NACA 0012</code> 而不是 <code>0412</code>",
+      "<b>往返精度</b>：自产 vsp3 导出→反解→重建，包络 / 逐件体积 / 总质量偏差 <b>0.000%</b>，逐项参数一致（1e-6）。新增 <code>tools/verify_vsp3.py</code>（12 项）与 <code>tools/ui_file_e2e.py</code>（15 项）",
+      "<b>文档重构</b>：新增《产品逻辑定义 v2.0》；需求规格书升 v1.5（FR-PRJ 重写、新增 §4.13 FR-IO 九条、§7.1/§7.2 改成 vsp3 核心 + 覆盖层、补 AC-14~16 与 ADR-07）；产品架构升 v0.5（新增 §2.5 数据与流程）；README 重写",
+      "顺手修两个<b>早已失效</b>的旧验收脚本：<code>ui_section_e2e</code> 用了不存在的 <code>ed.field</code>、并把页签数当站位数（页签 = sec_count + 2）→ 7/7",
+      "回归：自检 33/33、M1 7/7、M2 16/16、M3 18/18、内核 7/7、界面 17/17、截面界面 32/32、布局 32/32、映射 15/15、vsp3 12/12、文件 e2e 15/15"
+    ]},
     {v:"v0.4.7", date:"2026-11-08", items:[
       "<b>坐标轴终于能看见了</b>：根因是裁剪后的 runtime <b>没有 <code>vtkInteractionWidgets</code> 模块</b>（vtkmodules 只剩 28 个），<code>vtkOrientationMarkerWidget</code> 的 import 静默失败；世界原点那套大轴又整根埋在机身里、还会把模型挡掉。改为自建左下角角标：独立 renderer（layer 1）+ 正交投影 + 主相机 <code>ModifiedEvent</code> 同步，<b>转视角时跟着转、大小恒定</b>",
       "<b>修掉一条让预览区不刷新的硬伤</b>：<code>render()</code> 里调了 <code>RenderAllLayers()</code>，而 <code>vtkWin32OpenGLRenderWindow</code> 根本没有这个方法 → 一进角标分支就 AttributeError，整条渲染链断掉。改回 <code>Render()</code>",

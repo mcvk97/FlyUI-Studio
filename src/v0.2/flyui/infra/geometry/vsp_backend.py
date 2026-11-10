@@ -235,6 +235,15 @@ class VspGeometryBackend:
         payload["domain"] = self._to_mass(case, payload)
         return payload
 
+    def export_vsp3(self, case, path):
+        """整机 → .vsp3（派生物）。返回内核给的落盘信息。"""
+        return self.sup.export_vsp(case.to_dict(), path,
+                                   densities=self._density_spec(case))
+
+    def import_vsp3(self, path):
+        """读 .vsp3 → 中性几何描述。映射成参数模型是上层的事。"""
+        return self.sup.import_vsp(path)
+
     def shutdown(self):
         try:
             self.sup.stop()

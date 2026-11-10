@@ -8,13 +8,21 @@ from __future__ import annotations
 import os
 import time
 
-from PySide6.QtCore import Qt, QTimer, QSize
+from PySide6.QtCore import QSettings, Qt, QTimer, QSize
 from PySide6.QtGui import QAction, QActionGroup, QColor, QKeySequence, QShortcut
-from PySide6.QtWidgets import (QApplication, QCheckBox, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QSizePolicy,
-                               QInputDialog, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QFileDialog, QFrame,
+                               QHBoxLayout, QHeaderView, QSizePolicy,
+                               QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
                                QProgressBar, QPushButton, QPlainTextEdit, QSplitter, QStackedWidget,
                                QTextEdit, QToolBar, QToolButton,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+
+# 记录上次用过的目录与最近打开的算例（FR-PRJ-03：最近项目列表 ≤10 条）
+SETTINGS_ORG, SETTINGS_APP = "FlyUI", "FlyUI Studio"
+RECENT_KEY = "project/recent"
+RECENT_MAX = 10
+LAST_DIR_KEY = "project/last_dir"
+CASE_FILE_NAME = "case.json"
 
 from host import icons
 from host import theme
@@ -64,6 +72,127 @@ PARAM_MARKS = {
 
 
 
+_ILLEGAL = '\\/:*?"<>|'
+
+
+def safe_dirname(name):
+    """把算例名变成合法目录名（Windows 禁用字符 → 下划线，去尾点/空格）。"""
+    out = "".join("_" if c in _ILLEGAL else c for c in (name or "")).strip()
+    out = out.rstrip(". ")
+    return out or "未命名算例"
+
+
+class NewCaseDialog(QDialog):
+    """新建算例：名称 + 模板 + 位置，一次填完（FR-PRJ-01）。
+
+    旧流程是「先选模板 → 再选目录」两步，名称写死、用户看不到会落到哪个目录，
+    而且选完目录就立刻写盘。这里把三件事放在一张表里，下方实时显示
+    **最终算例目录**，点确定才真正创建。
+    """
+
+    TEMPLATES = (
+        ("ga", "固定翼通用飞机", "机身 + 主翼 + 平尾 + 垂尾 + 双发短舱"),
+        ("blank", "空白算例", "从零搭建"),
+    )
+
+    def __init__(self, parent=None, base_dir=""):
+        super().__init__(parent)
+        self.setWindowTitle("新建算例")
+        self.setModal(True)
+        self.setMinimumWidth(460)
+        self._base = base_dir or os.path.expanduser("~")
+
+        self.edit_name = QLineEdit("通用飞机 方案A")
+        self.edit_name.setPlaceholderText("算例名称（同时作为目录名）")
+        self.cmb_tpl = NoWheelComboBox()
+        for key, label, hint in self.TEMPLATES:
+            self.cmb_tpl.addItem(f"{label} · {hint}", key)
+        self.edit_dir = QLineEdit(self._base)
+        self.btn_dir = QPushButton("浏览…")
+        self.btn_dir.setFixedWidth(64)
+        self.lbl_preview = QLabel()
+        self.lbl_preview.setWordWrap(True)
+        self.lbl_preview.setStyleSheet(
+            f"color:{theme.TEXT_DIM};font-size:{theme.fs_px('MICRO')}px;")
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 14, 16, 12)
+        lay.setSpacing(9)
+        lay.addWidget(QLabel("算例名称"))
+        lay.addWidget(self.edit_name)
+        lay.addWidget(QLabel("模板"))
+        lay.addWidget(self.cmb_tpl)
+        lay.addWidget(QLabel("位置"))
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        row.addWidget(self.edit_dir, 1)
+        row.addWidget(self.btn_dir)
+        lay.addLayout(row)
+        lay.addWidget(self.lbl_preview)
+        lay.addSpacing(4)
+
+        btns = QHBoxLayout()
+        btns.addStretch(1)
+        self.btn_cancel = QPushButton("取消")
+        self.btn_ok = QPushButton("创建")
+        self.btn_ok.setDefault(True)
+        for b in (self.btn_cancel, self.btn_ok):
+            b.setMinimumWidth(76)
+            btns.addWidget(b)
+        lay.addLayout(btns)
+
+        self.btn_cancel.clicked.connect(self.reject)
+        self.btn_ok.clicked.connect(self._on_ok)
+        self.btn_dir.clicked.connect(self._pick_dir)
+        self.edit_name.textChanged.connect(self._sync_preview)
+        self.edit_dir.textChanged.connect(self._sync_preview)
+        self._sync_preview()
+
+    # ---- 行为 ----
+
+    def _pick_dir(self):
+        d = QFileDialog.getExistingDirectory(self, "选择存放位置", self.edit_dir.text())
+        if d:
+            self.edit_dir.setText(d)
+
+    def target_dir(self):
+        return os.path.join(self.edit_dir.text().strip() or self._base,
+                            safe_dirname(self.edit_name.text()))
+
+    def _sync_preview(self):
+        name = self.edit_name.text().strip()
+        tgt = self.target_dir()
+        tip = f"创建后将写入 {tgt}"
+        if not name:
+            tip = "请填写算例名称"
+        elif os.path.isdir(tgt) and os.listdir(tgt):
+            tip += "（目录已存在且非空，会覆盖其中的 case.json）"
+        elif os.path.isdir(tgt):
+            tip += "（目录已存在，复用）"
+        self.lbl_preview.setText(tip)
+        self.btn_ok.setEnabled(bool(name))
+
+    def _on_ok(self):
+        name = self.edit_name.text().strip()
+        if not name:
+            QMessageBox.warning(self, "名称不能为空", "请填写算例名称。")
+            return
+        base = self.edit_dir.text().strip()
+        if not base:
+            QMessageBox.warning(self, "请选择位置", "请选择算例存放的位置。")
+            return
+        if not os.path.isdir(base):
+            QMessageBox.warning(self, "位置不存在",
+                                f"目录不存在：\n{base}\n\n请选择已存在的目录，"
+                                "或先创建它。")
+            return
+        self.accept()
+
+    def values(self):
+        key = self.cmb_tpl.currentData()
+        return self.edit_name.text().strip(), key, self.target_dir()
+
+
 class MainWindow(QMainWindow):
     def __init__(self, engine, enable_3d=True):
         super().__init__()
@@ -78,6 +207,7 @@ class MainWindow(QMainWindow):
         self._previews = {}          # 部件 id -> PartPreview
         self._view_primed = False    # 是否已出过第一张图（决定要不要自动适配视角）
         self._build_again = False    # 重建期间又改了参数：等这次跑完再补一次
+        self._pending_kind = "build"  # 当前在跑的任务类型：build / export
         self._issues_by_cid = {}     # 部件 id -> [问题码]
         self._issues = []            # 最近一次粗判结果
         # 部件剪贴板：只存 id，粘贴时走 model.duplicate（副本参数独立、同父级）
@@ -88,6 +218,8 @@ class MainWindow(QMainWindow):
         self._build_ui(enable_3d)
         self._wire()
         self._bootstrap()
+        # 拖放打开：case.json 直接开，.vsp3 走反解导入
+        self.setAcceptDrops(True)
 
     # ---------------------------------------------------------------- UI
 
@@ -147,14 +279,27 @@ class MainWindow(QMainWindow):
         self.act_open = QAction("打开算例…", self, shortcut=QKeySequence.Open)
         self.act_save = QAction("保存", self, shortcut=QKeySequence.Save)
         self.act_saveas = QAction("另存为…", self, shortcut=QKeySequence.SaveAs)
+        self.act_import_vsp = QAction("导入 OpenVSP 工程（.vsp3）…", self)
+        self.act_import_vsp.setStatusTip("读取 .vsp3 并反解为参数模型（可再编辑）")
+        self.act_export_vsp = QAction("导出 OpenVSP 工程（.vsp3）…", self,
+                                      shortcut="Ctrl+E")
+        self.act_export_vsp.setStatusTip(
+            "按当前参数重建整机并写成 .vsp3（派生物，可在 OpenVSP 内打开）")
         self.act_quit = QAction("退出", self, shortcut=QKeySequence.Quit)
         for a in (self.act_new, self.act_open):
             m.addAction(a)
+        # 最近打开：条目在 aboutToShow 时重建，避免启动时读一堆失效路径
+        self.menu_recent = m.addMenu("最近打开")
+        self.menu_recent.aboutToShow.connect(self._rebuild_recent_menu)
         m.addSeparator()
         for a in (self.act_save, self.act_saveas):
             m.addAction(a)
         m.addSeparator()
+        m.addAction(self.act_import_vsp)
+        m.addAction(self.act_export_vsp)
+        m.addSeparator()
         m.addAction(self.act_quit)
+        self._rebuild_recent_menu()
 
         me = mb.addMenu("编辑(&E)")
         self.act_undo = QAction("撤销", self, shortcut=QKeySequence.Undo)
@@ -265,6 +410,15 @@ class MainWindow(QMainWindow):
         tb.addAction(self.act_new)
         tb.addAction(self.act_open)
         tb.addAction(self.act_save)
+        # 导出：菜单里那句话太长（"导出 OpenVSP 工程（.vsp3）…"），
+        # 挂到工具栏上会把后面的重建/视图全推走。工具栏单独用一个短文案按钮，
+        # 菜单里仍保留完整说法（那里有空间，也要说清楚格式）。
+        self.btn_export = QToolButton()
+        self.btn_export.setText("导出 .vsp3")
+        self.btn_export.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        self.btn_export.setToolTip("按当前参数重建整机并导出为 OpenVSP 工程（.vsp3）")
+        self.btn_export.clicked.connect(self._export_vsp3)
+        tb.addWidget(self.btn_export)
         tb.addSeparator()
         tb.addAction(self.act_build)
         tb.addSeparator()
@@ -505,9 +659,10 @@ class MainWindow(QMainWindow):
                  "网格 / 坐标轴 / 剖切开关", "截图与批量出图"))),
             ("export", PlaceholderPanel(
                 "导出",
-                "把几何与数据导出给下游工具。",
-                ("分件 STL / OBJ / STEP", "整机 .vsp3",
-                 "参数表 CSV", "导出预设与批量导出"))),
+                "把几何与数据导出给下游工具。.vsp3 已可用（文件菜单或顶部「导出 .vsp3」）；"
+                "分件网格导出还在做。",
+                ("分件 STL / OBJ", "参数表 CSV（含截面/翼段逐项）",
+                 "导出预设与批量导出", "STEP（待验证）"))),
             ("report", self.data),
             ("ai", PlaceholderPanel(
                 "AI",
@@ -528,9 +683,11 @@ class MainWindow(QMainWindow):
 
     def _wire(self):
         self.act_new.triggered.connect(self._new_case)
-        self.act_open.triggered.connect(self._open_case)
+        self.act_open.triggered.connect(lambda: self._open_case())
         self.act_save.triggered.connect(lambda: self._save_case(False))
         self.act_saveas.triggered.connect(lambda: self._save_case(True))
+        self.act_import_vsp.triggered.connect(lambda: self._import_vsp3())
+        self.act_export_vsp.triggered.connect(self._export_vsp3)
         self.act_quit.triggered.connect(self.close)
         self.act_build.triggered.connect(self._build)
         self.act_del.triggered.connect(self._delete_selected)
@@ -764,60 +921,335 @@ class MainWindow(QMainWindow):
 
     # ---------------------------------------------------------------- 算例
 
+    # ---- 目录与最近项目（FR-PRJ-03）----
+
+    @staticmethod
+    def _settings():
+        return QSettings(SETTINGS_ORG, SETTINGS_APP)
+
+    def _last_dir(self):
+        d = self._settings().value(LAST_DIR_KEY, "")
+        if d and os.path.isdir(d):
+            return d
+        home = os.path.expanduser("~")
+        for sub in ("Documents", "Desktop"):
+            cand = os.path.join(home, sub)
+            if os.path.isdir(cand):
+                return cand
+        return home
+
+    def _remember_dir(self, path):
+        """记住本次用过的目录，下次对话框从这里开始。"""
+        if not path:
+            return
+        d = path if os.path.isdir(path) else os.path.dirname(path)
+        if d:
+            self._settings().setValue(LAST_DIR_KEY, d)
+
+    @staticmethod
+    def _case_path_of(path):
+        """目录 → <dir>/case.json；文件原样返回。"""
+        return os.path.join(path, CASE_FILE_NAME) if os.path.isdir(path) else path
+
+    def _recent_paths(self):
+        raw = self._settings().value(RECENT_KEY, [])
+        if isinstance(raw, str):            # 单条时 QSettings 会退化成 str
+            raw = [raw]
+        return [p for p in (raw or []) if p][:RECENT_MAX]
+
+    def _push_recent(self, path):
+        fp = self._case_path_of(path)
+        items = [p for p in self._recent_paths()
+                 if os.path.normcase(p) != os.path.normcase(fp)]
+        items.insert(0, fp)
+        self._settings().setValue(RECENT_KEY, items[:RECENT_MAX])
+        self._rebuild_recent_menu()
+
+    def _clear_recent(self):
+        self._settings().setValue(RECENT_KEY, [])
+        self._rebuild_recent_menu()
+
+    def _rebuild_recent_menu(self):
+        menu = getattr(self, "menu_recent", None)
+        if menu is None:
+            return
+        menu.clear()
+        items = self._recent_paths()
+        if not items:
+            empty = menu.addAction("（暂无）")
+            empty.setEnabled(False)
+            return
+        for fp in items:
+            case_dir = os.path.dirname(fp)
+            label = f"{os.path.basename(case_dir) or case_dir}   ·   {fp}"
+            act = QAction(label, self)
+            act.setToolTip(fp)
+            if not os.path.isfile(fp):
+                # 路径失效不静默：条目保留但标明缺失，点开给明确提示（FR-PRJ-03）
+                act.setText(label + "   （文件缺失）")
+                act.setEnabled(False)
+            else:
+                act.triggered.connect(lambda _=False, p=fp: self._open_case(p))
+            menu.addAction(act)
+        menu.addSeparator()
+        clr = menu.addAction("清除列表")
+        clr.triggered.connect(self._clear_recent)
+
+    # ---- 未保存判定 ----
+
+    def _is_dirty(self):
+        case = self.engine.case
+        return bool(case is not None and case.revision != case.saved_revision)
+
+    def _update_title(self):
+        """标题栏 = 算例名 + 未保存标记 + 目录。
+
+        以前标题是写死的产品名，"*"与路径都没有：同时开两个算例、或者
+        改完参数忘了存，用户没有任何视觉依据。
+        """
+        case = self.engine.case
+        if case is None:
+            self.setWindowTitle("FlyUI Studio · 飞行器构型设计工作台")
+            return
+        star = " *" if self._is_dirty() else ""
+        where = case.source_path or "未保存"
+        self.setWindowTitle(f"{case.name}{star} — FlyUI Studio〔{where}〕")
+
+    def _confirm_discard(self):
+        """切换算例前问一次；返回 False = 用户取消，调用方必须原路返回。"""
+        if not self._is_dirty():
+            return True
+        r = QMessageBox.question(
+            self, "尚未保存",
+            f"算例「{self.engine.case.name}」有未保存的修改，是否保存？",
+            QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel,
+            QMessageBox.Save)
+        if r == QMessageBox.Cancel:
+            return False
+        if r == QMessageBox.Save:
+            return self._save_case(False) is not False
+        return True
+
+    # ---- 新建 / 打开 / 保存 ----
+
     def _new_case(self, silent=False):
         template, name, path = "ga", "通用飞机 方案A", None
         if not silent:
-            labels = ["固定翼通用飞机（机身 + 主翼 + 平尾 + 垂尾 + 双发短舱）",
-                      "空白算例（从零搭建）"]
-            item, ok = QInputDialog.getItem(self, "新建算例", "模板", labels, 0, False)
-            if not ok:
+            if not self._confirm_discard():
                 return
-            template = "ga" if item == labels[0] else "blank"
-            name = "通用飞机 方案A" if template == "ga" else "空白算例"
-            dlg = QFileDialog(self, "选择算例保存目录")
-            dlg.setFileMode(QFileDialog.Directory)
-            dlg.setOption(QFileDialog.ShowDirsOnly, True)
+            dlg = NewCaseDialog(self, base_dir=self._last_dir())
             if not dlg.exec():
                 return
-            path = dlg.selectedFiles()[0]
+            name, template, path = dlg.values()
+            if os.path.isdir(path) and os.listdir(path):
+                if QMessageBox.question(
+                        self, "目录非空",
+                        f"目录已存在且不为空：\n{path}\n\n"
+                        "继续会在其中写入新的 case.json（原有同名文件被覆盖，"
+                        "旧文件保留为 case.json.bak）。是否继续？",
+                        QMessageBox.Yes | QMessageBox.No,
+                        QMessageBox.No) != QMessageBox.Yes:
+                    return
         r = self._call("case.new", {"name": name, "template": template, "path": path},
                        quiet=silent)
         if r:
             self._view_primed = False
+            if not silent:
+                self._remember_dir(path)
+                self._push_recent(path)
+                self._status(f"已新建算例：{name}（{path}）", theme.OK)
             self._refresh_all()
             self._build()
-            self._status("已新建算例", theme.OK)
 
-    def _open_case(self):
-        path = QFileDialog.getExistingDirectory(self, "选择算例目录")
+    def _open_case(self, path=None):
+        """打开算例：选 case.json（也可选 .vsp3 走反解导入）。"""
+        if not self._confirm_discard():
+            return
         if not path:
+            start = os.path.join(self._last_dir(), CASE_FILE_NAME)
+            path, _ = QFileDialog.getOpenFileName(
+                self, "打开算例", start,
+                "算例文件 (case.json *.json);;OpenVSP 工程 (*.vsp3);;所有文件 (*)")
+            if not path:
+                return
+        if path.lower().endswith(".vsp3"):
+            self._import_vsp3(path)
             return
         r = self._call("case.open", {"path": path})
-        if r:
-            if r.get("recovered"):
-                self._status("算例已从备份恢复", theme.WARN)
-            self._view_primed = False
-            self._refresh_all()
-            self._build()
+        if not r:
+            return
+        self._remember_dir(path)
+        self._push_recent(path)
+        self._view_primed = False
+        if r.get("recovered"):
+            self._status("算例已从备份恢复（原文件保留为 case.json.corrupt）", theme.WARN)
+        elif r.get("repaired"):
+            self._status("已补建缺失目录：" + "、".join(r["repaired"]), theme.WARN)
+        else:
+            self._status(f"已打开 {os.path.dirname(self._case_path_of(path))}", theme.OK)
+        self._refresh_all()
+        self._build()
 
     def _save_case(self, as_new):
-        path = None
-        if as_new:
-            path = QFileDialog.getExistingDirectory(self, "另存到目录")
-            if not path:
-                return
-            r = self._call("case.saveAs", {"path": path})
-            if r:
-                self._status(f"已另存为 {r['path']}（复制 {r.get('copied', 0)} 个产物）", theme.OK)
-            return
+        """保存 / 另存为。返回 True 表示已落盘（False = 用户取消或失败）。"""
         case = self.engine.case
-        if case is None or not case.source_path:
-            path = QFileDialog.getExistingDirectory(self, "选择保存目录")
+        if case is None:
+            return True
+        if as_new:
+            path = QFileDialog.getExistingDirectory(
+                self, "另存为（选择新目录，将复制整个算例）",
+                os.path.dirname(case.source_path) if case.source_path else self._last_dir())
+            if not path:
+                return False
+            path = os.path.abspath(path)
+            src = os.path.abspath(case.source_path) if case.source_path else ""
+            if src and os.path.normcase(path) == os.path.normcase(src):
+                QMessageBox.information(self, "目录相同",
+                                        "目标目录与当前算例目录相同，请选择另一个目录。")
+                return False
+            if os.path.isdir(path) and os.listdir(path):
+                if QMessageBox.question(
+                        self, "目标目录非空",
+                        f"{path}\n\n该目录已有内容。继续会覆盖同名文件"
+                        "（case.json 与产物），是否继续？",
+                        QMessageBox.Yes | QMessageBox.No,
+                        QMessageBox.No) != QMessageBox.Yes:
+                    return False
+            r = self._call("case.saveAs", {"path": path})
+            if not r:
+                return False
+            self._remember_dir(path)
+            self._push_recent(path)
+            self._status(f"已另存为 {r['path']}（复制 {r.get('copied', 0)} 个产物）",
+                         theme.OK)
+            self._update_title()
+            return True
+        path = None
+        if not case.source_path:
+            path = QFileDialog.getExistingDirectory(self, "选择算例保存目录", self._last_dir())
+            if not path:
+                return False
+        r = self._call("case.save", {"path": path} if path else {})
+        if not r:
+            return False
+        if path:
+            self._remember_dir(path)
+            self._push_recent(path)
+        self._status(f"已保存到 {r['path']}", theme.OK)
+        self._update_title()
+        return True
+
+    # ---- 拖放：case.json / vsp3 直接拖进窗口 ----
+
+    def dragEnterEvent(self, ev):
+        urls = ev.mimeData().urls() if ev.mimeData().hasUrls() else []
+        for u in urls:
+            p = u.toLocalFile().lower()
+            if p.endswith(".json") or p.endswith(".vsp3"):
+                ev.acceptProposedAction()
+                return
+        ev.ignore()
+
+    def dropEvent(self, ev):
+        for u in ev.mimeData().urls():
+            p = u.toLocalFile()
+            if p.lower().endswith(".vsp3"):
+                self._import_vsp3(p)
+                ev.acceptProposedAction()
+                return
+            if os.path.basename(p).lower() == CASE_FILE_NAME or p.lower().endswith(".json"):
+                self._open_case(p)
+                ev.acceptProposedAction()
+                return
+        ev.ignore()
+
+    # ---- OpenVSP 工程（.vsp3）：导出是派生物，导入是反解 ----
+
+    def _export_vsp3(self, path=None):
+        """导出 .vsp3：每次都按当前参数重建整机，不复用旧文件。"""
+        case = self.engine.case
+        if case is None:
+            return
+        if not path:
+            default_dir = (os.path.join(case.source_path, "CAD")
+                           if case.source_path else self._last_dir())
+            path, _ = QFileDialog.getSaveFileName(
+                self, "导出 OpenVSP 工程",
+                os.path.join(default_dir, "model.vsp3"),
+                "OpenVSP 工程 (*.vsp3)")
             if not path:
                 return
-        r = self._call("case.save", {"path": path} if path else {})
-        if r:
-            self._status(f"已保存到 {r['path']}", theme.OK)
+        if not path.lower().endswith(".vsp3"):
+            path += ".vsp3"
+        r = self._call("export.vsp3", {"path": path})
+        if not r:
+            return
+        self._pending_task = r["task_id"]
+        self._pending_kind = "export"
+        self.progress.setVisible(True)
+        self.progress.setValue(5)
+        self._status("正在导出 .vsp3…", theme.ACCENT)
+
+    def _on_export_done(self, res):
+        path = res.get("path") or ""
+        n = res.get("geom_count") or len(res.get("geoms") or [])
+        kb = (res.get("bytes") or 0) / 1024.0
+        self._status(f"已导出 {os.path.basename(path)}（{n} 个部件 · {kb:,.0f} KB · "
+                     f"{res.get('elapsed_ms', 0):.0f} ms）→ {os.path.dirname(path)}",
+                     theme.OK)
+        self.data.append_log("info", f"导出 vsp3：{path}（{n} 个部件，{kb:,.0f} KB）")
+
+    def _import_vsp3(self, path=None):
+        """导入 .vsp3：反解成可编辑的参数模型，并把保真度如实摊开。"""
+        if not self._confirm_discard():
+            return
+        if not path:
+            path, _ = QFileDialog.getOpenFileName(
+                self, "导入 OpenVSP 工程", self._last_dir(),
+                "OpenVSP 工程 (*.vsp3);;所有文件 (*)")
+            if not path:
+                return
+        r = self._call("import.vsp3", {"path": path})
+        if not r:
+            return
+        self._remember_dir(path)
+        self._view_primed = False
+        self._refresh_all()
+        self._build()
+        self._status(f"已导入 {os.path.basename(path)}（{r.get('mapped', 0)} 个部件）",
+                     theme.OK)
+        self._show_import_report(path, r)
+
+    def _show_import_report(self, path, res):
+        """.vsp3 反解的保真度报告。
+
+        反解必然有损：能对上的参数原值照搬，对不上的要当场说清楚，
+        否则用户会以为"导进来的就是原样"，拿着一份降级过的模型去做分析。
+        """
+        notes = res.get("notes") or []
+        dropped = res.get("dropped") or []
+        msg = QMessageBox(self)
+        msg.setIcon(QMessageBox.Information if not (notes or dropped)
+                    else QMessageBox.Warning)
+        msg.setWindowTitle("导入 OpenVSP 工程")
+        msg.setText(f"已导入 {os.path.basename(path)}\n"
+                    f"映射部件 {res.get('mapped', 0)} 个"
+                    + (f"，跳过 {len(dropped)} 个" if dropped else "")
+                    + (f"，{len(notes)} 条降级说明" if notes else ""))
+        blocks = ["说明：.vsp3 是**派生物**。导入后的算例以 case.json 为准，"
+                  "下次导出会按当前参数重建，不会保留在原文件里手工改的内容。"]
+        if notes:
+            blocks.append("降级项：\n" + "\n".join(f"  · {n}" for n in notes))
+        if dropped:
+            blocks.append("未映射的几何（没有对应部件类型，已跳过）：\n"
+                          + "\n".join(f"  · {d}" for d in dropped))
+        msg.setInformativeText(blocks[0])
+        msg.setDetailedText("\n\n".join(blocks[1:]) if len(blocks) > 1 else "")
+        msg.setStandardButtons(QMessageBox.Ok)
+        if os.environ.get("FLYUI_NO_MODAL") == "1":
+            return
+        msg.exec()
+
 
     # ---------------------------------------------------------------- 建模
 
@@ -991,6 +1423,7 @@ class MainWindow(QMainWindow):
         if not r:
             return
         self._pending_task = r["task_id"]
+        self._pending_kind = "build"
         self.progress.setVisible(True)
         self.progress.setValue(2)
         self._status("正在重建几何…", theme.ACCENT)
@@ -1055,6 +1488,7 @@ class MainWindow(QMainWindow):
         info = self.engine.call("case.info")
         if info["ok"]:
             self.lbl_rev.setText(f"revision {info['result']['revision']}")
+        self._update_title()
 
     def _refresh_tree(self):
         state = self.call_state()
@@ -1503,13 +1937,15 @@ class MainWindow(QMainWindow):
                      theme.OK if ok else theme.ERR)
 
     def _about(self):
+        be = self.badge_backend.text() if hasattr(self, "badge_backend") else ""
         QMessageBox.about(
             self, "关于 FlyUI Studio",
-            "<h3>FlyUI Studio 0.2.0（M2 参数化）</h3>"
+            "<h3>FlyUI Studio 0.2.1（M2 参数化 + 文件互通）</h3>"
             "<p>三类部件参数面板 · 实时重建 · 质量属性录入 · 越界与穿模粗判 · "
-            "撤销重做 · 授权骨架。</p>"
-            f"<p style='color:{theme.WARN}'>几何后端：解析几何预览（未接 OpenVSP）。<br>"
-            "显示的所有几何量均为外形包络近似值，不得作为工程结论。<br>"
+            "撤销重做 · .vsp3 导入导出 · 授权骨架。</p>"
+            f"<p style='color:{theme.WARN}'>几何后端：{be or '未知'}。<br>"
+            "面积 / 体积 / 质量由 OpenVSP 内核计算，方可作为工程结论；"
+            "解析预览后端仅用于链路自检。<br>"
             "质量属性默认均质假设，未含内部结构、设备与载荷。</p>")
 
     def _show_commands(self):
@@ -1533,15 +1969,21 @@ class MainWindow(QMainWindow):
             if p["task_id"] == self._pending_task:
                 self.progress.setValue(max(2, p.get("percent", 0)))
                 if p.get("message"):
-                    self._status(f"正在重建几何：{p['message']}…", theme.ACCENT)
+                    head = "正在导出 .vsp3" if self._pending_kind == "export" else "正在重建几何"
+                    self._status(f"{head}：{p['message']}…", theme.ACCENT)
         elif topic == "task.started":
             if p["task_id"] == self._pending_task:
-                self._status("内核计算中…", theme.ACCENT)
+                head = "正在导出 .vsp3…" if self._pending_kind == "export" else "内核计算中…"
+                self._status(head, theme.ACCENT)
         elif topic == "task.finished":
             if p["task_id"] == self._pending_task:
                 self._pending_task = None
                 self.progress.setVisible(False)
                 res = p.get("result") or {}
+                if res.get("kind") == "export.vsp3":
+                    self._last_result = res
+                    self._on_export_done(res)
+                    return
                 self._last_result = res
                 self.data.show_result(res)
                 self.data.show_parts(res.get("components"))

@@ -20,6 +20,8 @@ CMD_PING = "ping"          # 握手：确认内核活着、版本对得上
 CMD_BUILD = "build"        # 建模 + 分析 + 导出网格
 CMD_MASSPROP = "massprop"  # 建模 + MassProp（质量/体积/惯量）
 CMD_CLEARANCE = "clearance"  # 逐对最小间距（ComputeMinClearanceDistance）
+CMD_EXPORT = "export"      # 整机建模 → 写 .vsp3（派生物）
+CMD_IMPORT = "import"      # 读 .vsp3 → 中性几何描述（供上层反解）
 CMD_SHUTDOWN = "shutdown"  # 主动退出（正常关闭时用）
 
 # ---- 错误码 ----

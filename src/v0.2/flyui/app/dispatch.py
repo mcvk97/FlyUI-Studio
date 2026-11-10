@@ -21,6 +21,7 @@ ASYNC_HANDLERS = {
     "model.build": "app.commands.core_cmds:_build_worker",
     "check.run": "app.commands.check_cmds:_check_worker",
     "check.massprop": "app.commands.check_cmds:_massprop_worker",
+    "export.vsp3": "app.commands.core_cmds:_export_worker",
 }
 
 
@@ -95,6 +96,12 @@ class Dispatcher:
                 base_rev = ctx.case.revision if ctx.case else 0
                 ctx.base_revision = base_rev
                 fn = _resolve_async(name)
+                # 参数要带进任务线程：TaskRunner 的执行签名是 fn(ctx, progress)，
+                # 用闭包包一层，避免把 args 塞进共享 ctx 造成并发覆盖。
+                if args:
+                    def _bound(c, p, _fn=fn, _args=dict(args)):
+                        return _fn(c, p, **_args)
+                    fn = _bound
                 task = self.tasks.submit(name, fn, ctx, base_rev, params=args)
                 return {"ok": True, "result": {"task_id": task.id, "state": task.state}}
 

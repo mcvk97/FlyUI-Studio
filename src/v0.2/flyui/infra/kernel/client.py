@@ -346,5 +346,41 @@ class KernelSupervisor:
                 raise
         raise last
 
+    def export_vsp(self, case_dict, path, densities=None, timeout=None):
+        """整机 → .vsp3。重试策略与 build 一致（崩了重启再写一次）。"""
+        last = None
+        for attempt in range(2):
+            try:
+                self.ensure()
+                return self.client.call(P.CMD_EXPORT, timeout=timeout,
+                                        case=case_dict, path=path,
+                                        densities=densities)
+            except KernelError as e:
+                last = e
+                self.last_error = e
+                if e.code in (P.E_KERNEL_CRASH, P.E_KERNEL_TIMEOUT) and attempt == 0:
+                    self.restarts += 1
+                    self._on_event("kernel.restarting", {"reason": e.message})
+                    continue
+                raise
+        raise last
+
+    def import_vsp(self, path, timeout=None):
+        """读 .vsp3 → 中性几何描述。只读文件，不改算例。"""
+        last = None
+        for attempt in range(2):
+            try:
+                self.ensure()
+                return self.client.call(P.CMD_IMPORT, timeout=timeout, path=path)
+            except KernelError as e:
+                last = e
+                self.last_error = e
+                if e.code in (P.E_KERNEL_CRASH, P.E_KERNEL_TIMEOUT) and attempt == 0:
+                    self.restarts += 1
+                    self._on_event("kernel.restarting", {"reason": e.message})
+                    continue
+                raise
+        raise last
+
     def stop(self):
         self.client.stop()

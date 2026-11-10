@@ -140,7 +140,7 @@ def main():
     vol0 = fuselage_volume(win)
     ed = sec._editors.get("sec2_width")
     old_w = params_of(win, "fuselage").get("sec2_width")
-    ed.field.setValue(float(old_w) + 0.8)
+    ed.setValue(float(old_w) + 0.8)
     pump(app, 0.3)
     wait_build(app, win)
     new_w = params_of(win, "fuselage").get("sec2_width")
@@ -177,9 +177,11 @@ def main():
     check("界面标签页变多", len(sec2._tabs) == n_before + 1,
           f"{n_before} → {len(sec2._tabs)}")
     p = params_of(win, "fuselage")
+    # 页签数 = 机头 + 中间截面 + 机尾 = sec_count + 2（2026-11-08 起端截面可编辑），
+    # 所以"加一个站位"对应 sec_count +1 = 页签 +1 - 2，不能再拿页签数当站位数。
     check("算例里的站位数 +1",
-          int(p.get("sec_count", 0)) == n_before + 1,
-          f"sec_count={p.get('sec_count')}")
+          int(p.get("sec_count", 0)) == n_before - 1,
+          f"sec_count={p.get('sec_count')}（页签 {n_before} → {len(sec2._tabs)}）")
 
     # ---------- 4) 垂向偏心（此前是空转参数） ----------
     print("\n[4] 界面上改第 2 站位垂向偏心 → 几何的 Z 位置动")
@@ -190,7 +192,7 @@ def main():
     if ed is None:
         check("垂向偏心控件存在", False)
     else:
-        ed.field.setValue(0.9)
+        ed.setValue(0.9)
         pump(app, 0.3)
         wait_build(app, win)
         fus_z1 = part_z_range(win)
