@@ -30,6 +30,8 @@ from host import theme
 from host.bridge import Bridge
 from host.function_rail import FUNCTIONS, FunctionRail
 from host.panels.data_panel import DataPanel
+from host.panels.export_panel import ExportPanel
+from host.panels.library_panel import LibraryPanel
 from host.panels.param_panel import ParamPanel
 from host.panels.placeholder_panel import PlaceholderPanel
 from host.part_preview import PartPreview
@@ -641,29 +643,23 @@ class MainWindow(QMainWindow):
         self.params.setObjectName("FuncPage")
         self.data = DataPanel()
         self.data.setObjectName("FuncPage")
+        self.library = LibraryPanel()
+        self.library.setObjectName("FuncPage")
+        self.export_page = ExportPanel()
+        self.export_page.setObjectName("FuncPage")
 
         self.stack = QStackedWidget()
         self.stack.setObjectName("FuncStack")
         self.pages = {}
         for key, page in (
-            ("model", PlaceholderPanel(
-                "模型",
-                "部件的增加、删除、复制与可见性。当前先用部件树上方的"
-                "「＋ 添加部件」和右键菜单操作。",
-                ("部件清单与容量", "批量改名与排序", "隔离显示 / 只显示所选",
-                 "部件模板库"))),
+            ("model", self.library),
             ("params", self.params),
             ("render", PlaceholderPanel(
                 "渲染",
                 "视图预设、配色、网格与出图。当前通过「视图」菜单和顶部工具栏操作。",
                 ("视图预设与相机书签", "配色与材质预览",
                  "网格 / 坐标轴 / 剖切开关", "截图与批量出图"))),
-            ("export", PlaceholderPanel(
-                "导出",
-                "把几何与数据导出给下游工具。.vsp3 已可用（文件菜单或顶部「导出 .vsp3」）；"
-                "分件网格导出还在做。",
-                ("分件 STL / OBJ", "参数表 CSV（含截面/翼段逐项）",
-                 "导出预设与批量导出", "STEP（待验证）"))),
+            ("export", self.export_page),
             ("report", self.data),
             ("ai", PlaceholderPanel(
                 "AI",
@@ -743,6 +739,16 @@ class MainWindow(QMainWindow):
         # 必须等事件循环起来后主动应用一次。
         QTimer.singleShot(0, self._apply_view_toggles)
         self.rail.changed.connect(self._on_function)
+        self.library.askAddDir.connect(self._lib_add_dir)
+        self.library.askRemoveDir.connect(self._lib_remove_dir)
+        self.library.askRefresh.connect(self._refresh_library)
+        self.library.askInspect.connect(self._lib_inspect)
+        self.library.askNewCase.connect(self._lib_new_case)
+        self.library.askReveal.connect(self._lib_reveal)
+        self.export_page.exportVsp3.connect(lambda: self._export_vsp3())
+        self.export_page.exportStl.connect(self._export_stl)
+        self.export_page.exportViews.connect(self._export_views)
+        self.export_page.exportParams.connect(self._export_params)
         self._set_function(self.rail.current())
 
     # ---------------------------------------------------------------- 截面高亮
@@ -799,7 +805,10 @@ class MainWindow(QMainWindow):
         """
         self._set_function(key)
         label = next((f[2] for f in FUNCTIONS if f[0] == key), key)
-        self._status(f"功能区：{label}", theme.ACCENT)
+        # 模型库的状态栏留给"该怎么做"的引导（没有素材目录时要指路），
+        # 不能被"功能区：模型"这句覆盖掉
+        if key != "model":
+            self._status(f"功能区：{label}", theme.ACCENT)
 
     def _set_function(self, key):
         page = self.pages.get(key)
@@ -813,6 +822,11 @@ class MainWindow(QMainWindow):
         # 参数页是"读当前选中部件"的，切回来时算例可能已经变了，补一次刷新
         if key == "params":
             self._refresh_params()
+        elif key == "model":
+            # 模型库：进页面才扫。扫描只读 stat，但仍不该在启动时无谓地读盘
+            self._refresh_library(self.library.edit_search.text().strip())
+        elif key == "export":
+            self._refresh_export_state()
         else:
             # 截面高亮只在参数页有意义
             self.viewport.clear_section()
@@ -1058,7 +1072,13 @@ class MainWindow(QMainWindow):
             if not silent:
                 self._remember_dir(path)
                 self._push_recent(path)
-                self._status(f"已新建算例：{name}（{path}）", theme.OK)
+                v = r.get("vsp3") or {}
+                if v.get("written"):
+                    self._status(f"已新建算例：{name}（{path}，核心 .vsp3 已生成）",
+                                 theme.OK)
+                else:
+                    self._status(f"已新建算例：{name}（{path}）— 核心 .vsp3 未生成",
+                                 theme.WARN)
             self._refresh_all()
             self._build()
 
@@ -1084,8 +1104,18 @@ class MainWindow(QMainWindow):
         self._view_primed = False
         if r.get("recovered"):
             self._status("算例已从备份恢复（原文件保留为 case.json.corrupt）", theme.WARN)
+        elif r.get("legacy_vsp3"):
+            self._status("该算例是旧结构（核心 .vsp3 还在 CAD/ 下），建议升级为算例包",
+                         theme.WARN)
+            self._offer_migrate(r["legacy_vsp3"])
+        elif (r.get("vsp3") or {}).get("external_change"):
+            self._status("核心 .vsp3 在 FlyUI 之外被修改过，已按文件内容合并参数",
+                         theme.WARN)
+            self._warn_external_change(r["vsp3"])
         elif r.get("repaired"):
             self._status("已补建缺失目录：" + "、".join(r["repaired"]), theme.WARN)
+        elif (r.get("vsp3") or {}).get("missing"):
+            self._status("已打开算例；它还没有核心 .vsp3，下次保存时会生成", theme.WARN)
         else:
             self._status(f"已打开 {os.path.dirname(self._case_path_of(path))}", theme.OK)
         self._refresh_all()
@@ -1136,9 +1166,237 @@ class MainWindow(QMainWindow):
         if path:
             self._remember_dir(path)
             self._push_recent(path)
-        self._status(f"已保存到 {r['path']}", theme.OK)
+        v = r.get("vsp3") or {}
+        if v.get("written"):
+            self._status(f"已保存到 {r['path']}（核心 .vsp3 已写回）", theme.OK)
+        elif v.get("skipped") == "unchanged":
+            self._status(f"已保存到 {r['path']}（几何未变，未重写 .vsp3）", theme.OK)
+        else:
+            self._status(f"已保存到 {r['path']}（核心 .vsp3 未写回）", theme.WARN)
         self._update_title()
         return True
+
+    # ---- 旧结构迁移与外部修改提示（FR-PRJ-12 / FR-IO-09）----
+
+    def _offer_migrate(self, legacy_path):
+        """旧结构升级：提示后迁移，绝不擅自搬用户的文件。"""
+        if os.environ.get("FLYUI_NO_MODAL") == "1":
+            self.data.append_log("warn", "检测到旧结构，未自动迁移（无弹窗模式）：%s"
+                                 % legacy_path)
+            return
+        r = QMessageBox.question(
+            self, "旧结构算例",
+            "这个算例的核心 .vsp3 还在 CAD/ 目录下（旧结构）。\n\n"
+            "从 v1.5 起，核心文件与算例同名、放在算例根目录，"
+            "报告与交付都以它为准。\n\n"
+            "是否现在就升级？原文件会保留为 CAD\\model.vsp3.bak，"
+            "不升级也能继续用旧结构。",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
+        if r != QMessageBox.Yes:
+            self._status("已保留旧结构（核心 .vsp3 仍在 CAD/ 下）", theme.WARN)
+            return
+        res = self._call("case.migrate", {})
+        if res and res.get("migrated"):
+            self._status("已升级为算例包：核心 .vsp3 已移到算例根目录", theme.OK)
+            self._refresh_all()
+
+    def _warn_external_change(self, state):
+        if os.environ.get("FLYUI_NO_MODAL") == "1":
+            return
+        QMessageBox.information(
+            self, "文件被外部修改",
+            "核心 .vsp3 的哈希与上次保存时不一致，说明它在 FlyUI 之外被改过"
+            "（例如直接用 OpenVSP 编辑并保存）。\n\n"
+            "参数已按文件内容重新合并：你在这个软件里显式改过的值保留，"
+            "其余值跟随文件。\n\n"
+            f"文件：{state.get('path')}")
+
+    # ---------------------------------------------------------------- 模型库
+
+    def _refresh_library(self, query=""):
+        """扫描素材目录：只读磁盘状态，不解析。
+
+        解析（反解 vsp3）要起内核，按"点中哪一行算哪一行"走，
+        否则打开这个页面就要等好几十秒。
+        """
+        r = self._call("library.list", {"query": query or ""})
+        if r is None:
+            return
+        self.library.show_items(r.get("items") or [], dirs=r.get("dirs") or [],
+                                errors=r.get("errors") or [])
+        if not (r.get("dirs") or []):
+            self._status("模型库还没有素材目录，点「添加目录…」选一个放 .vsp3 的文件夹",
+                         theme.WARN)
+        else:
+            bad = len([e for e in (r.get("errors") or []) if e.get("reason")])
+            tail = "（%d 个目录读不了）" % bad if bad else ""
+            self._status("模型库：%d 份素材%s" % (r.get("scanned") or 0, tail),
+                         theme.WARN if bad else theme.OK)
+
+    def _lib_add_dir(self):
+        d = QFileDialog.getExistingDirectory(self, "选择素材目录", self._last_dir())
+        if not d:
+            return
+        r = self._call("library.addDir", {"path": d})
+        if r is None:
+            return
+        if not r.get("added") and r.get("reason"):
+            self._status(r["reason"], theme.WARN)
+        self._refresh_library(self.library.edit_search.text().strip())
+
+    def _lib_remove_dir(self, path):
+        if os.environ.get("FLYUI_NO_MODAL") != "1":
+            if QMessageBox.question(
+                    self, "移出模型库",
+                    "只把这个目录从库里去掉，磁盘上的文件一个都不会删。\n\n%s" % path,
+                    QMessageBox.Yes | QMessageBox.No,
+                    QMessageBox.No) != QMessageBox.Yes:
+                return
+        r = self._call("library.removeDir", {"path": path})
+        if r is not None:
+            self._refresh_library(self.library.edit_search.text().strip())
+
+    def _lib_inspect(self, iid, path):
+        r = self._call("library.inspect", {"id": iid, "path": path}, quiet=True)
+        self.library.show_detail(r if r is not None
+                                 else {"id": iid, "error": "解析失败，详见日志"})
+
+    def _lib_reveal(self, path):
+        try:
+            os.startfile(os.path.dirname(path))       # noqa: S606
+        except OSError as e:
+            self._status("无法打开文件夹：%s" % e.strerror, theme.WARN)
+
+    def _lib_new_case(self, iid, path, name):
+        """用素材建新算例：选位置 → 复制 vsp3 → 反解 → 落到参数页。"""
+        if not self._confirm_discard():
+            return
+        base = QFileDialog.getExistingDirectory(self, "选择算例存放位置", self._last_dir())
+        if not base:
+            return
+        safe = safe_dirname(name or "素材算例")
+        target = os.path.join(base, safe)
+        if os.path.isdir(target) and os.listdir(target):
+            if os.environ.get("FLYUI_NO_MODAL") != "1":
+                if QMessageBox.question(
+                        self, "目录非空",
+                        f"目录已存在且不为空：\n{target}\n\n"
+                        "继续会在其中写入新的 case.json 与核心 .vsp3"
+                        "（同名文件保留为 .bak）。是否继续？",
+                        QMessageBox.Yes | QMessageBox.No,
+                        QMessageBox.No) != QMessageBox.Yes:
+                    return
+        r = self._call("library.newCase",
+                       {"id": iid, "path": path, "name": safe, "target": target})
+        if r is None:
+            return
+        self._remember_dir(target)
+        self._push_recent(target)
+        self._view_primed = False
+        self._status(f"已从素材新建算例：{r['name']}（{target}）", theme.OK)
+        self._refresh_all()
+        self._build()
+        # 建完就该改参数了，不让用户再自己找一遍页面
+        self._set_function("params")
+
+    # ---------------------------------------------------------------- 导出页
+
+    def _refresh_export_state(self):
+        """FR-EXP-07：导出的可用性只看"算例有没有落盘"。
+
+        参数改过但没重建不算问题——导出自己会重建，所以只提示、不禁用。
+        """
+        r = self._call("export.ready", quiet=True)
+        if r is not None:
+            self.export_page.set_state(r)
+
+    def _ensure_mesh(self):
+        """取当前参数对应的网格结果；过期就同步重建一次（导出用）。"""
+        case = self.engine.case
+        if case is None:
+            return None
+        res = self._last_result or {}
+        if (res.get("kind") in (None, "build")
+                and res.get("revision") == case.revision
+                and res.get("mesh_path") and os.path.isfile(res["mesh_path"])):
+            return res
+        r = self.engine.build_sync()
+        if not r.get("ok"):
+            self._status("重建失败，无法导出", theme.ERR)
+            return None
+        self._last_result = (r.get("task") or {}).get("result") or {}
+        return self._last_result
+
+    def _export_stl(self, binary):
+        r = self._call("export.stl", {"binary": bool(binary)})
+        if not r:
+            return
+        self._pending_task = r["task_id"]
+        self._pending_kind = "stl"
+        self.progress.setVisible(True)
+        self.progress.setValue(5)
+        self._status("正在导出 STL…", theme.ACCENT)
+
+    def _on_stl_done(self, res):
+        self.progress.setVisible(False)
+        self.export_page.set_result("stl", res)
+        self._status("已导出 %s（%s 面 · %.0f KB · %s）" % (
+            os.path.basename(res.get("path") or ""), res.get("triangles") or 0,
+            (res.get("bytes") or 0) / 1024.0,
+            "二进制" if res.get("binary") else "ASCII"), theme.OK)
+        self.data.append_log("info", "导出 STL：%s（%s 面 · %.0f KB）" % (
+            res.get("path"), res.get("triangles"), (res.get("bytes") or 0) / 1024.0))
+        self._refresh_export_state()
+
+    def _export_params(self):
+        r = self._call("export.params", {})
+        if r is None:
+            return
+        self.export_page.set_result("params", r)
+        self._status("已导出参数表 %s（%d 行）" % (
+            os.path.basename(r.get("path") or ""), r.get("rows") or 0), theme.OK)
+        self.data.append_log("info", "导出参数表：%s（%d 行）" % (
+            r.get("path"), r.get("rows") or 0))
+        self._refresh_export_state()
+
+    def _export_views(self):
+        """三视图：主线程渲染（VTK 上下文必须在这里），A4 拼版出 PNG+PDF。"""
+        case = self.engine.case
+        if case is None:
+            return
+        if not case.source_path:
+            self._status("先保存算例，再导出三视图", theme.WARN)
+            return
+        res = self._ensure_mesh()
+        if not res:
+            return
+        groups = [{"group": "comp_%d" % i,
+                   "name": c.get("name") or "",
+                   "role": c.get("role") or ""}
+                  for i, c in enumerate(res.get("components") or [])]
+        out_dir = os.path.join(case.source_path, "CAD", "views")
+        from host.views_export import export_views
+        self._status("正在渲染三视图…", theme.ACCENT)
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            info = export_views(
+                res["mesh_path"], groups, out_dir,
+                "%s — 三视图" % case.name,
+                "前视 / 俯视 / 侧视 / 等轴测（无标注）",
+                "单位：m。坐标系：X 向后、Y 向右、Z 向上，原点=机头顶点。"
+                "三个正交视图同比例；PDF 为 300 dpi 位图版"
+                "（本机 VTK 无矢量导出器，属已知降级）。")
+        except Exception as e:                       # noqa: BLE001
+            self._status("三视图导出失败：%s" % e, theme.ERR)
+            self.data.append_log("error", "三视图导出失败：%s" % e)
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+        self.export_page.set_result("views", info)
+        self._status("已导出三视图（%d 个文件）→ %s" % (
+            len(info.get("files") or []), out_dir), theme.OK)
+        self.data.append_log("info", "导出三视图：%s（%d 个文件，%s ms）" % (
+            out_dir, len(info.get("files") or []), info.get("elapsed_ms")))
 
     # ---- 拖放：case.json / vsp3 直接拖进窗口 ----
 
@@ -1172,11 +1430,12 @@ class MainWindow(QMainWindow):
         if case is None:
             return
         if not path:
-            default_dir = (os.path.join(case.source_path, "CAD")
-                           if case.source_path else self._last_dir())
+            # 默认就是算例的核心文件（与算例同名、在根目录），
+            # 导到别处等于"另存一份副本"，所以要用户显式改路径
+            default = case.core_vsp3_path() or os.path.join(self._last_dir(),
+                                                            "model.vsp3")
             path, _ = QFileDialog.getSaveFileName(
-                self, "导出 OpenVSP 工程",
-                os.path.join(default_dir, "model.vsp3"),
+                self, "导出 OpenVSP 工程", default,
                 "OpenVSP 工程 (*.vsp3)")
             if not path:
                 return
@@ -1197,6 +1456,7 @@ class MainWindow(QMainWindow):
         kb = (res.get("bytes") or 0) / 1024.0
         verified = res.get("verified")
         tail = " · 已自检回读" if verified else ""
+        self.export_page.set_result("vsp3", res)
         self._status(f"已导出 {os.path.basename(path)}（{n} 个部件 · {kb:,.0f} KB · "
                      f"{res.get('elapsed_ms', 0):.0f} ms{tail}）→ {os.path.dirname(path)}",
                      theme.OK)
@@ -1528,6 +1788,8 @@ class MainWindow(QMainWindow):
         self.preview_band.apply_theme()
         self.params.apply_theme()
         self.data.apply_theme()
+        self.library.apply_theme()
+        self.export_page.apply_theme()
         self.rail.apply_theme()
         for b, name in ((self.btn_undo, "undo"), (self.btn_redo, "redo")):
             b.setIcon(icons.icon(name, theme.TEXT_DIM, 18))
@@ -2048,6 +2310,9 @@ class MainWindow(QMainWindow):
                 if res.get("kind") == "export.vsp3":
                     self._last_result = res
                     self._on_export_done(res)
+                    return
+                if res.get("kind") == "export.stl":
+                    self._on_stl_done(res)
                     return
                 self._last_result = res
                 self.data.show_result(res)

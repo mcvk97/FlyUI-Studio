@@ -69,18 +69,36 @@ def _write_verify(path, meshes):
 
 
 def read_obj(path):
-    """读回 OBJ，返回 {group: (points, tris)}，索引已去基址。"""
+    """读回 OBJ，返回 {group: {"points": [...], "tris": [...]}}，索引已去基址。
+
+    注意基址：`write_obj` 写的是**全文件连续**的面索引（第二组从上一组末尾继续编号），
+    所以解析时必须减去"该组第一个顶点的全局偏移"，否则第二组起索引全部越界。
+    这里原来只减了 1（OBJ 的 1-based → 0-based），漏了基址，结果是
+    **除第一个部件外，其余部件的面全部被丢掉**——三视图上表现为只有机身和
+    零星一片机翼（2026-11-11 踩到）。视口层有自己的一份实现（`viewport._read_obj`）
+    是对的，所以这个 bug 一直没暴露。
+    """
     out = {}
     cur = None
-    verts = []
-    for line in open(path, "r", encoding="utf-8"):
-        if line.startswith("g "):
-            cur = line[2:].strip()
-            out[cur] = {"points": [], "tris": []}
-        elif line.startswith("v ") and cur:
-            out[cur]["points"].extend(float(v) for v in line.split()[1:4])
-        elif line.startswith("f ") and cur:
-            idx = [int(tok.split("/")[0]) - 1 for tok in line.split()[1:]]
-            for k in range(1, len(idx) - 1):
-                out[cur]["tris"].extend((idx[0], idx[k], idx[k + 1]))
+    vbase = 0
+    with open(path, "r", encoding="utf-8") as f:
+        for line in f:
+            if line.startswith("g "):
+                cur = line[2:].strip()
+                out[cur] = {"points": [], "tris": []}
+                vbase = sum(len(v["points"]) // 3 for k, v in out.items() if k != cur)
+            elif line.startswith("v ") and cur is not None:
+                parts = line.split()
+                out[cur]["points"].extend((float(parts[1]), float(parts[2]),
+                                           float(parts[3])))
+            elif line.startswith("f ") and cur is not None:
+                npt = len(out[cur]["points"]) // 3
+                raw = [int(tok.split("/")[0]) for tok in line.split()[1:]]
+                # 兼容两种写法：全局连续编号（本项目自己写的）与组内从 1 起
+                idx = ([t - 1 for t in raw] if max(raw) > vbase + npt
+                       else [t - 1 - vbase for t in raw])
+                if min(idx) < 0 or max(idx) >= npt:
+                    continue            # 坏面直接丢，不让越界索引流下去
+                for k in range(1, len(idx) - 1):
+                    out[cur]["tris"].extend((idx[0], idx[k], idx[k + 1]))
     return out

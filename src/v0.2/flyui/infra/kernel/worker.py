@@ -1353,7 +1353,13 @@ def do_export(vsp, req):
     d = os.path.dirname(target)
     if d and not os.path.isdir(d):
         os.makedirs(d)
-    tmp = target + ".tmp"
+    # 临时名必须能安全读回：下面要 WriteVSPFile 之后自己 ReadVSPFile 自检，
+    # 而中文文件名会让 ReadVSPFile 崩（见 _ascii_staged 说明）。
+    # 仍然写在同一目录，保证 os.replace 是同盘原子操作。
+    if _is_ascii_name(target):
+        tmp = target + ".tmp"
+    else:
+        tmp = os.path.join(d, ".flyui-%s.vsp3" % os.urandom(4).hex())
     try:
         if os.path.exists(tmp):
             os.remove(tmp)
@@ -1405,6 +1411,35 @@ def do_export(vsp, req):
             "verify_detail": detail, "backend": "openvsp"}
 
 
+def _is_ascii_name(path):
+    try:
+        os.path.basename(path).encode("ascii")
+        return True
+    except UnicodeEncodeError:
+        return False
+
+
+def _ascii_staged(path):
+    """返回 (可读路径, 清理函数)。
+
+    2026-11-11 实测：OpenVSP 的 `ReadVSPFile` 对**文件名里的中文**不稳定——
+    同一份 250 KB 内容，叫 `旧算例.vsp3` 必崩内核，叫 `算例.vsp3` 正常；
+    目录名含中文则完全没问题。看起来是 C 层把 UTF-8 文件名按 ANSI 转换时越界。
+
+    算例名几乎都是中文，所以不能靠"用户别用中文名"绕过去。读之前先复制成
+    ASCII 文件名：250 KB 的复制代价可以忽略，换来的是一条不会随字符变化的路径。
+    """
+    if _is_ascii_name(path):
+        return path, None
+    import tempfile
+    import uuid
+    d = tempfile.mkdtemp(prefix="flyui-vsp-")
+    p = os.path.join(d, "model-%s%s" % (uuid.uuid4().hex[:8],
+                                        os.path.splitext(path)[1] or ".vsp3"))
+    shutil.copy2(path, p)
+    return p, lambda: shutil.rmtree(d, ignore_errors=True)
+
+
 def do_import(vsp, req):
     """读 .vsp3 → 中性描述（不含任何 FlyUI 参数语义）。
 
@@ -1414,38 +1449,49 @@ def do_import(vsp, req):
     path = req.get("path")
     if not path or not os.path.isfile(path):
         raise RuntimeError("vsp3 文件不存在：%s" % path)
-    vsp.ClearVSPModel()
-    vsp.ReadVSPFile(path)
-    vsp.Update()
-    geoms = []
-    for i, g in enumerate(vsp.FindGeoms()):
-        try:
-            gtype = vsp.GetGeomTypeName(g)
-        except Exception:               # noqa: BLE001
-            gtype = "Unknown"
-        try:
-            gname = vsp.GetGeomName(g)
-        except Exception:               # noqa: BLE001
-            gname = ""
-        xsecs = _geom_xsec_dump(vsp, g)
-        try:
-            shown = bool(vsp.GetSetFlag(g, getattr(vsp, "SET_SHOWN", 1)))
-        except Exception:               # noqa: BLE001
-            shown = True
-        row = {
-            "index": i,
-            "name": gname,
-            "type": gtype,
-            "shown": shown,
-            "params": _geom_parm_dump(vsp, g),
-            "xsecs": xsecs,
-        }
-        if (gtype or "").lower() == "wing" and xsecs:
-            row["sections"] = _wing_sections(vsp, g, len(xsecs))
-        geoms.append(row)
-    info = {"path": path, "version": vsp.GetVSPVersion(),
-            "geoms": geoms, "count": len(geoms)}
-    vsp.ClearVSPModel()
+    read_path, cleanup = _ascii_staged(path)
+    try:
+        vsp.ClearVSPModel()
+        # 返回值不要当真值判断：这一版 OpenVSP 的 ReadVSPFile 成功时返回 None，
+        # `if not ret` 会把成功当失败。只有明确 False 才算读不回来。
+        ret = vsp.ReadVSPFile(read_path)
+        if ret is False:
+            # 读不回来就到此为止：继续 Update 会在空模型上崩，
+            # 报"内核意外退出"对用户毫无信息量
+            raise RuntimeError("OpenVSP 无法读取该文件：%s" % os.path.basename(path))
+        vsp.Update()
+        geoms = []
+        for i, g in enumerate(vsp.FindGeoms()):
+            try:
+                gtype = vsp.GetGeomTypeName(g)
+            except Exception:               # noqa: BLE001
+                gtype = "Unknown"
+            try:
+                gname = vsp.GetGeomName(g)
+            except Exception:               # noqa: BLE001
+                gname = ""
+            xsecs = _geom_xsec_dump(vsp, g)
+            try:
+                shown = bool(vsp.GetSetFlag(g, getattr(vsp, "SET_SHOWN", 1)))
+            except Exception:               # noqa: BLE001
+                shown = True
+            row = {
+                "index": i,
+                "name": gname,
+                "type": gtype,
+                "shown": shown,
+                "params": _geom_parm_dump(vsp, g),
+                "xsecs": xsecs,
+            }
+            if (gtype or "").lower() == "wing" and xsecs:
+                row["sections"] = _wing_sections(vsp, g, len(xsecs))
+            geoms.append(row)
+        info = {"path": path, "version": vsp.GetVSPVersion(),
+                "geoms": geoms, "count": len(geoms)}
+    finally:
+        vsp.ClearVSPModel()
+        if cleanup:
+            cleanup()
     return info
 
 

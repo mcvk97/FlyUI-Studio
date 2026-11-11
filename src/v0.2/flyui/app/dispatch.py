@@ -22,6 +22,7 @@ ASYNC_HANDLERS = {
     "check.run": "app.commands.check_cmds:_check_worker",
     "check.massprop": "app.commands.check_cmds:_massprop_worker",
     "export.vsp3": "app.commands.core_cmds:_export_worker",
+    "export.stl": "app.commands.core_cmds:_stl_worker",
 }
 
 

@@ -14,11 +14,14 @@ import shutil
 import time
 
 from app.registry import Param, command
+from core.check import geometry_hash
 from core.errors import CommandError
 from core.geometry.interference import check_all as check_interference_all
 from core.geometry.massprop import mass_properties
 from core.model.case import (APP_VERSION, MATERIALS, ROLE_LABELS, TEMPLATES,
-                             Case, param_table, user_params)
+                             Case, param_table, safe_filename, user_params)
+from infra.exporters import write_csv, write_stl
+from infra.files import sha256_file
 
 GEOM_ROLES = ("fuselage", "main_wing", "htail", "vtail", "pod", "propeller")
 
@@ -32,10 +35,16 @@ CASE_SUBDIRS = ("CAD", "Check", "Report", "log")
              "name": Param(str, required=False, default="未命名算例", desc="算例名称"),
              "template": Param(str, required=False, default="ga",
                                choices=["blank", "ga"], desc="模板"),
-             "path": Param(str, required=False, default=None, desc="保存目录，留空则不落盘"),
+             "path": Param(str, required=False, default=None, desc="算例目录，留空则不落盘"),
          },
-         returns={"id": str, "revision": int, "name": str, "path": str})
+         returns={"id": str, "revision": int, "name": str, "path": str,
+                  "vsp3": dict})
 def cmd_case_new(ctx, name, template, path):
+    """新建算例（FR-PRJ-02）：一次生成完整成果包。
+
+    成果包 = 根目录 `<算例名>.vsp3` + `case.json` + CAD/Check/Report/log。
+    vsp3 先写、case.json 后写——后者要记录前者的文件名与哈希。
+    """
     case = TEMPLATES[template][1]()
     case.name = name or "未命名算例"
     case.created_at = ctx.clock.now_iso() if ctx.clock else ""
@@ -43,12 +52,33 @@ def cmd_case_new(ctx, name, template, path):
     ctx.case = case
     _undo(ctx).clear()               # 换算例后旧撤销栈无意义，留着会撤销到另一个算例
     ctx.bump_revision()
+    vsp3 = {"written": False, "skipped": "not_saved"}
     if path:
-        _save(ctx, os.path.abspath(path))
+        target = os.path.abspath(path)
+        existed = os.path.isdir(target)
+        try:
+            _ensure_dirs(target)
+            case.source_path = target
+            case.core_vsp3 = safe_filename(case.name) + ".vsp3"
+            vsp3 = _write_core_vsp3(ctx, case, force=True)
+            # 后端在、但写文件失败 → 这才是真失败，回滚由下面统一处理
+            if not vsp3.get("written") and not vsp3.get("error", "").startswith(
+                    "当前几何后端不支持"):
+                raise CommandError("核心 .vsp3 写入失败：%s" % vsp3.get("error"),
+                                   code="E_IO", detail={"path": target},
+                                   fix="检查 OpenVSP 环境与目录权限后重试")
+            _save(ctx, target)
+        except Exception:
+            # 只删本次新建出来的目录；复用了已有目录时不能动用户的东西
+            if not existed:
+                shutil.rmtree(target, ignore_errors=True)
+            raise
+        if not vsp3.get("written"):
+            ctx.log("warn", "新建算例未生成核心 .vsp3：%s" % vsp3.get("error"))
     ctx.emit("case.opened", case.summary())
     ctx.log("info", f"新建算例：{case.name}（模板：{TEMPLATES[template][0]}）")
     return {"id": case.id, "revision": case.revision, "name": case.name,
-            "path": case.source_path}
+            "path": case.source_path, "vsp3": vsp3}
 
 
 def _repo(ctx):
@@ -82,11 +112,51 @@ def _save(ctx, path):
     ctx.case.source_path = path
 
 
+def _write_core_vsp3(ctx, case, path=None, *, force=False):
+    """重建并写回核心 vsp3（FR-PRJ-05 / FR-EXP-03）。
+
+    force=False 时先比几何快照哈希：参数没动过就不重建——省一次 0.6 s，
+    也避免每次保存都改写出全新的 geom ID。
+
+    **不抛异常**：OpenVSP 环境出问题时，"改个算例名顺便存一下"不该整体失败。
+    错误放进返回值，由调用方决定是回滚、提示还是只记日志。
+    """
+    target = path or case.core_vsp3_path()
+    if not target:
+        return {"written": False, "path": None, "error": "算例尚未落盘，核心文件没有位置"}
+    geom = geometry_hash(case)
+    if not force and case.geom_hash and geom == case.geom_hash and os.path.isfile(target):
+        return {"written": False, "skipped": "unchanged", "path": target,
+                "geom_hash": geom}
+    backend = (ctx.config or {}).get("geometry_backend")
+    if backend is None or not hasattr(backend, "export_vsp3"):
+        return {"written": False, "path": target,
+                "error": "当前几何后端不支持写 .vsp3（analytic 调试后端）"}
+    try:
+        info = backend.export_vsp3(case, target)
+    except Exception as e:                       # noqa: BLE001
+        return {"written": False, "path": target, "error": f"{type(e).__name__}: {e}"}
+    real = info.get("path") or target
+    case.core_vsp3 = os.path.basename(real)
+    case.vsp3_sha256 = sha256_file(real)
+    case.geom_hash = geom
+    return {"written": True, "path": real, "bytes": info.get("bytes") or 0,
+            "geoms": info.get("geom_count") or 0,
+            "verified": bool(info.get("verified")),
+            "verify_detail": info.get("verify_detail") or "",
+            "sha256": case.vsp3_sha256, "geom_hash": geom}
+
+
 @command("case.open", summary="打开算例",
          params={"path": Param(str, required=True, desc="case.json 路径或算例目录")},
          returns={"id": str, "revision": int, "components": int,
                   "recovered": bool, "repaired": list})
 def cmd_case_open(ctx, path):
+    """打开算例（FR-PRJ-03）：case.json 打底 → 优先反解核心 vsp3 → 覆盖层合并。
+
+    顺序不能反：先读 case.json 才知道核心文件叫什么名字、上次的哈希是多少，
+    才能判断"这份 vsp3 是不是被人从外面改过"。
+    """
     repo = _repo(ctx)
     recovered = False
     try:
@@ -98,8 +168,54 @@ def cmd_case_open(ctx, path):
         case = repo.recover(path)
         recovered = True
         ctx.log("warn", "case.json 读取失败，已从备份恢复")
+
+    # v1.5 旧结构：核心文件还在 CAD/model.vsp3。只提示，不擅自搬文件——
+    # 迁移会改动用户磁盘上的文件位置，必须由用户点一下（FR-PRJ-12）。
+    legacy = ""
+    if case.source_path:
+        old = os.path.join(case.source_path, "CAD", "model.vsp3")
+        new = case.core_vsp3_path()
+        if os.path.isfile(old) and (not new or not os.path.isfile(new)):
+            legacy = old
+
+    vsp3_state = {"path": case.core_vsp3_path(), "read": False,
+                  "external_change": False, "sha256": ""}
+    merge_notes = []
+    core = case.core_vsp3_path()
+    vsp3_state["missing"] = not (core and os.path.isfile(core))
+    if core and os.path.isfile(core):
+        actual = sha256_file(core)
+        vsp3_state["sha256"] = actual
+        # 哈希不符 = 文件在 FlyUI 之外被改过（FR-IO-09）。
+        # 不改用文件、也不改回算例，只如实告诉用户；真正的取舍交给下面的合并规则。
+        vsp3_state["external_change"] = bool(case.vsp3_sha256) and actual != case.vsp3_sha256
+        backend = (ctx.config or {}).get("geometry_backend")
+        if backend is not None and hasattr(backend, "import_vsp3"):
+            try:
+                info = backend.import_vsp3(core)
+                if info.get("count"):
+                    from core.model.merge import merge_overlay
+                    from core.model.vsp3_map import map_descriptor
+                    geom_case, _fidelity = map_descriptor(info)
+                    case, merge_notes = merge_overlay(case, geom_case)
+                    vsp3_state["read"] = True
+            except Exception as e:               # noqa: BLE001
+                # 反解失败不该让算例打不开：退回纯 case.json，并把原因留下
+                merge_notes.append({"kind": "error", "text":
+                                    "核心 .vsp3 反解失败（%s: %s），已按 case.json 打开"
+                                    % (type(e).__name__, e)})
+                ctx.log("warn", merge_notes[-1]["text"])
+        else:
+            ctx.log("warn", "当前几何后端不支持反解 .vsp3，已按 case.json 打开")
+
     ctx.case = case
     _undo(ctx).clear()
+    for note in merge_notes:
+        ctx.log("warn" if note.get("kind") in ("conflict", "error", "missing")
+                else "info", note.get("text", ""))
+    if vsp3_state["external_change"]:
+        ctx.log("warn", "核心 .vsp3 在 FlyUI 之外被修改过（哈希不符），已按文件内容合并参数")
+
     # FR-PRJ-02：目录结构缺失时自动补建并**告知**。
     # 补建而不报错，是因为缺 CAD/ 不影响打开；但一声不响地补，
     # 用户下次导出时又会以为"文件凭空出现"。
@@ -118,21 +234,82 @@ def cmd_case_open(ctx, path):
     ctx.emit("case.opened", case.summary())
     return {"id": case.id, "revision": case.revision,
             "components": len(case.components), "recovered": recovered,
-            "repaired": repaired}
+            "repaired": repaired, "legacy_vsp3": legacy,
+            "vsp3": vsp3_state, "merge_notes": merge_notes}
+
+
+@command("case.migrate", summary="旧结构升级：把核心 .vsp3 提到算例根目录",
+         returns={"migrated": bool, "target": str, "backup": str, "reason": str})
+def cmd_case_migrate(ctx):
+    """FR-PRJ-12 旧结构迁移。
+
+    `CAD/model.vsp3` → `<算例名>.vsp3`，原文件留 `CAD/model.vsp3.bak`。
+    幂等：目标已存在就直接返回 migrated=False，不覆盖、不重复搬。
+    """
+    case = _ensure_ctx(ctx)
+    if not case.source_path:
+        raise CommandError("算例尚未保存，没有可迁移的目录", code="E_STATE_CONFLICT",
+                           fix="先保存算例")
+    root = case.source_path
+    legacy = os.path.join(root, "CAD", "model.vsp3")
+    target = case.core_vsp3_path()
+    if not os.path.isfile(legacy):
+        return {"migrated": False, "target": target or "", "backup": "",
+                "reason": "no_legacy"}
+    if os.path.isfile(target) and os.path.abspath(target) != os.path.abspath(legacy):
+        return {"migrated": False, "target": target, "backup": "",
+                "reason": "target_exists"}
+    backup = legacy + ".bak"
+    try:
+        shutil.copy2(legacy, backup)     # 先留档，再动原文件
+        os.replace(legacy, target)       # 同盘移动，不会出现半截文件
+    except OSError as e:
+        raise CommandError("迁移失败：%s" % e.strerror, code="E_IO",
+                           detail={"from": legacy, "to": target},
+                           fix="检查文件是否被 OpenVSP 占用后重试")
+    case.core_vsp3 = os.path.basename(target)
+    case.vsp3_sha256 = sha256_file(target)
+    case.geom_hash = geometry_hash(case)
+    _save(ctx, root)
+    ctx.log("info", "已迁移核心 .vsp3：%s → %s（原文件留 .bak）"
+            % (os.path.basename(legacy), os.path.basename(target)))
+    return {"migrated": True, "target": target, "backup": backup, "reason": ""}
 
 
 @command("case.save", summary="保存算例",
          params={"path": Param(str, required=False, default=None, desc="另存目录")},
-         returns={"path": str, "revision": int})
+         returns={"path": str, "revision": int, "vsp3": dict})
 def cmd_case_save(ctx, path):
-    _ensure_ctx(ctx)
-    target = path or ctx.case.source_path
-    if not target:
+    """保存 = 双写（FR-PRJ-05）：核心 vsp3 + case.json。
+
+    几何参数没动过就只写 case.json——"改个备注按 Ctrl+S"不该触发一次重建。
+    判断依据是几何指纹（`check.geometry_hash`）：只算参数、父子关系与质量口径，
+    部件名与可见性不参与，所以"改个备注按 Ctrl+S"不会触发重建。
+    """
+    case = _ensure_ctx(ctx)
+    if not path and not case.source_path:
         raise CommandError("尚未指定保存位置", code="E_PARAM_MISSING",
                            fix="使用“另存为”选择一个目录")
-    _save(ctx, os.path.abspath(target))
-    ctx.log("info", f"已保存：{ctx.case.source_path}")
-    return {"path": ctx.case.source_path, "revision": ctx.case.revision}
+    target = os.path.abspath(path or case.source_path)
+    if target.lower().endswith(".json"):
+        target = os.path.dirname(target)
+    if case.source_path and os.path.abspath(case.source_path) != target:
+        # 换了目录：核心文件名跟随算例名，不要沿用旧目录里的文件名
+        case.core_vsp3 = safe_filename(case.name) + ".vsp3"
+        case.geom_hash = ""
+    _ensure_dirs(target)
+    case.source_path = target
+    vsp3 = _write_core_vsp3(ctx, case)
+    if not vsp3.get("written") and not vsp3.get("skipped"):
+        # 写 vsp3 失败也照样写 case.json：OpenVSP 环境问题时，
+        # 用户刚改的一堆参数不能跟着一起丢
+        ctx.log("warn", "核心 .vsp3 写回失败：%s" % vsp3.get("error"))
+    _save(ctx, target)
+    if vsp3.get("written"):
+        ctx.log("info", "已保存：%s（核心 .vsp3 已写回）" % case.source_path)
+    elif vsp3.get("skipped") == "unchanged":
+        ctx.log("info", "已保存：%s（几何未变，未重写 .vsp3）" % case.source_path)
+    return {"path": case.source_path, "revision": case.revision, "vsp3": vsp3}
 
 
 @command("case.saveAs", summary="另存为（复制算例目录）",
@@ -166,6 +343,13 @@ def cmd_case_save_as(ctx, path):
                 if os.path.isfile(sp):
                     shutil.copy2(sp, os.path.join(target, sub, name))
                     copied += 1
+        # 核心 vsp3 在根目录，不跟着复制的话新算例一打开就是"核心文件缺失"，
+        # 而且它不在任何子目录里，容易被这里的循环漏掉
+        core_name = ctx.case.core_vsp3_file()
+        sp = os.path.join(src, core_name)
+        if os.path.isfile(sp):
+            shutil.copy2(sp, os.path.join(target, core_name))
+            copied += 1
     _save(ctx, target)
     ctx.log("info", f"另存为：{target}（复制 {copied} 个产物）")
     return {"path": target, "revision": ctx.case.revision, "copied": copied}
@@ -678,16 +862,140 @@ def cmd_model_build(ctx):
 
 # ---------------------------------------------------------------- 文件：vsp3 导出 / 导入
 
-def _default_vsp3_path(case):
+# ---------------------------------------------------------------- 文件：导出物
+
+def _export_target(case, sub, name, path=None):
+    """导出物落盘位置（§7.1）。算例没保存就没有可写的地方，只能报错。"""
+    if path:
+        return os.path.abspath(path)
     if not case.source_path:
         raise CommandError("算例尚未保存，无法确定导出位置", code="E_PARAM_MISSING",
                            fix="先保存算例，或在导出时指定文件路径")
-    return os.path.join(case.source_path, "CAD", "model.vsp3")
+    return os.path.join(case.source_path, sub, name)
+
+
+@command("export.ready", summary="导出前置检查（几何与校验状态）",
+         returns={"can_export": bool, "needs_rebuild": bool,
+                  "geometry": dict, "check": dict, "message": str})
+def cmd_export_ready(ctx):
+    """给导出页用的状态机（FR-EXP-07）。
+
+    这里的口径要说清楚：**导出永远按当前参数重建**，所以不存在"导出过期几何"
+    这种事故。真正会置灰的只有两种情况：没算例、算例没落盘（不知道往哪写）。
+    参数改过但还没重建时，只提示"将重建"，不拦——拦了用户就得先手动重建一次
+    再回来点导出，纯属多一步。
+    """
+    case = _ensure_ctx(ctx)
+    vsp3 = case.core_vsp3_path()
+    has_vsp3 = bool(vsp3 and os.path.isfile(vsp3))
+    fresh = has_vsp3 and case.geom_hash == geometry_hash(case)
+
+    from core.check import is_stale, summary_line
+    from infra import check_repo
+    report, why = (check_repo.load(case.source_path) if case.source_path
+                   else (None, "尚未保存算例"))
+    if report is None:
+        check_state, check_text, blocking = "none", why or "尚未校验", 0
+    elif is_stale(report, case):
+        check_state, check_text = "stale", "校验结果已过期（参数已改动）"
+        blocking = (report.get("counts") or {}).get("blocking") or 0
+    else:
+        blocking = (report.get("counts") or {}).get("blocking") or 0
+        check_state = "error" if blocking else "ok"
+        check_text = summary_line(report)
+
+    saved = bool(case.source_path)
+    if not saved:
+        message = "算例尚未保存，先「保存」再导出"
+    elif not fresh:
+        message = "参数有改动，导出时按当前参数重建（约 0.6 s）"
+    else:
+        message = "几何与核心 .vsp3 一致，可直接导出"
+
+    return {
+        "can_export": saved,
+        "needs_rebuild": saved and not fresh,
+        "geometry": {"has_vsp3": has_vsp3, "fresh": fresh,
+                     "vsp3": vsp3 or "", "hash": case.geom_hash or "",
+                     "current_hash": geometry_hash(case)},
+        "check": {"state": check_state, "text": check_text,
+                  "blocking": blocking},
+        "message": message,
+    }
+
+
+@command("export.params", summary="导出参数表 CSV（含逐截面/逐段）",
+         params={"path": Param(str, required=False, default=None,
+                               desc="目标 CSV；留空写到 <算例>/CAD/params.csv")},
+         returns={"path": str, "rows": int, "bytes": int})
+def cmd_export_params(ctx, path):
+    """参数表 CSV（FR-EXP-06）。
+
+    取数与报告附录 A 同源（`core/model/param_export.py`），
+    所以"导出的数"和"报告里印的数"不会打架。
+    """
+    case = _ensure_ctx(ctx)
+    from core.model.param_export import COLUMNS, parameter_rows
+    rows = parameter_rows(case)
+    target = _export_target(case, "CAD", "params.csv", path)
+    write_csv(rows, target, COLUMNS)
+    size = os.path.getsize(target) if os.path.exists(target) else 0
+    ctx.log("info", "导出参数表：%s（%d 行）" % (target, len(rows)))
+    return {"path": target, "rows": len(rows), "bytes": size}
+
+
+@command("export.stl", summary="导出整机 STL（异步）", async_=True,
+         params={"path": Param(str, required=False, default=None,
+                               desc="目标 STL；留空写到 <算例>/CAD/model.stl"),
+                 "binary": Param(bool, required=False, default=True,
+                                 desc="二进制格式（体积约 ASCII 的 1/16）")},
+         returns={"task_id": str, "state": str})
+def cmd_export_stl(ctx, path, binary):
+    raise RuntimeError("异步命令由分发器处理，不会直接进入 handler")
+
+
+def _stl_worker(ctx, progress, path=None, binary=True):
+    """整机 STL：重建一次再写，保证导出的就是当前参数对应的几何。"""
+    _ensure_ctx(ctx)
+    t0 = time.time()
+    backend = (ctx.config or {}).get("geometry_backend")
+    progress(15, "重建整机")
+    quality = (ctx.config or {}).get("render_quality") or "standard"
+    if backend is not None:
+        meshes, _stats = backend.build(ctx.case, quality=quality)
+    else:
+        from core.geometry.build import build_case
+        meshes, _stats = build_case(ctx.case)
+    if not meshes:
+        raise CommandError("没有可导出的几何", code="E_STATE_CONFLICT",
+                           fix="先确认部件树里至少有一个部件")
+    target = _export_target(ctx.case, "CAD", "model.stl", path)
+    progress(70, "写 STL")
+    info = write_stl(meshes, target, binary=bool(binary))
+    ctx.log("info", "导出 STL：%s（%d 面 · %.0f KB · %s）" % (
+        info["path"], info["triangles"], info["bytes"] / 1024.0,
+        "二进制" if info["binary"] else "ASCII"))
+    return {"kind": "export.stl", **info,
+            "revision": ctx.case.revision,
+            "elapsed_ms": round((time.time() - t0) * 1000, 1)}
+
+
+def _default_vsp3_path(case):
+    """核心 vsp3 路径：算例根目录下与算例同名的文件（v1.5 算例包口径）。
+
+    它不再是"导出产物"而是算例的核心文件，所以任何写 vsp3 的地方
+    （新建 / 保存 / 手动导出 / 迁移）都必须走这一个函数，
+    否则又会出现"界面上一份、磁盘上两份"。
+    """
+    if not case.source_path:
+        raise CommandError("算例尚未保存，无法确定核心 .vsp3 位置", code="E_PARAM_MISSING",
+                           fix="先保存算例，或在导出时指定文件路径")
+    return case.core_vsp3_path()
 
 
 @command("export.vsp3", summary="导出 OpenVSP 工程 .vsp3（异步）", async_=True,
          params={"path": Param(str, required=False, default=None,
-                               desc="目标 .vsp3 路径；留空写到 <算例>/CAD/model.vsp3")},
+                               desc="目标 .vsp3 路径；留空写到算例根目录的核心文件")},
          returns={"task_id": str, "state": str})
 def cmd_export_vsp3(ctx, path):
     raise RuntimeError("异步命令由分发器处理，不会直接进入 handler")
@@ -709,6 +1017,17 @@ def _export_worker(ctx, progress, path=None):
     target = path or _default_vsp3_path(ctx.case)
     progress(15, "建立整机模型")
     info = backend.export_vsp3(ctx.case, target)
+    # 导到核心文件路径就等于一次写回：哈希与几何指纹必须跟着更新，
+    # 否则下次打开会把这当成"文件在外部被改过"，弹一个不该有的提示。
+    core = ctx.case.core_vsp3_path()
+    if core and os.path.abspath(info.get("path") or target) == os.path.abspath(core):
+        ctx.case.core_vsp3 = os.path.basename(core)
+        ctx.case.vsp3_sha256 = sha256_file(core)
+        ctx.case.geom_hash = geometry_hash(ctx.case)
+        try:
+            _repo(ctx).save(ctx.case, ctx.case.source_path)
+        except CommandError:
+            ctx.log("warn", "核心文件已写入，但元信息更新失败")
     progress(95, "写入完成")
     ctx.log("info", "导出 .vsp3：%s（%d 个部件 · %.0f KB）" % (
         info.get("path"), info.get("geom_count") or 0,
@@ -725,6 +1044,32 @@ def _export_worker(ctx, progress, path=None):
         "revision": ctx.case.revision,
         "elapsed_ms": round((time.time() - t0) * 1000, 1),
     }
+
+
+def build_case_package(ctx, case, src_vsp3, target_dir):
+    """把反解好的算例落成成果包：目录 + 核心 vsp3 + case.json。
+
+    「导入 OpenVSP 工程」与「模型库 → 新建算例」共用这一份：
+    两边各写一遍，迟早有一边忘了复制 vsp3 或忘了记哈希。
+
+    vsp3 是**复制**不是重建——反解有损，重建等于"导入一次、几何变一次"。
+    """
+    target = os.path.abspath(target_dir)
+    _ensure_dirs(target)
+    case.source_path = target
+    case.core_vsp3 = safe_filename(case.name) + ".vsp3"
+    core = case.core_vsp3_path()
+    try:
+        if os.path.abspath(src_vsp3) != os.path.abspath(core):
+            shutil.copy2(src_vsp3, core)
+        case.vsp3_sha256 = sha256_file(core)
+        case.geom_hash = geometry_hash(case)
+    except OSError as e:
+        raise CommandError("核心 .vsp3 复制失败：%s" % e.strerror, code="E_IO",
+                           detail={"from": src_vsp3, "to": core},
+                           fix="检查目标目录权限与磁盘空间")
+    _save(ctx, target)
+    return core
 
 
 @command("import.vsp3", summary="导入 OpenVSP 工程（反解为参数模型）",
@@ -763,7 +1108,10 @@ def cmd_import_vsp3(ctx, path, save_to):
     _undo(ctx).clear()
     ctx.bump_revision()
     if save_to:
-        _save(ctx, os.path.abspath(save_to))
+        # 导入建包（FR-PRJ-03②）：把源文件**复制**成核心 vsp3，而不是反解后重建。
+        # 反解是有损的，重建会把用户文件里的细节（自定义曲线、非 NACA 翼型）抹掉，
+        # 那等于"导入一次，几何变一次"。
+        build_case_package(ctx, case, fp, save_to)
     ctx.emit("case.opened", case.summary())
     ctx.log("info", "导入 .vsp3：%s（映射 %d 个部件，跳过 %d）" % (
         fp, report.get("mapped") or 0, len(report.get("dropped") or [])))

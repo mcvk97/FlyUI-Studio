@@ -12,6 +12,7 @@ M2 增量（v0.2）：
 
 from __future__ import annotations
 
+import os
 import re
 
 import uuid
@@ -21,6 +22,22 @@ from typing import NamedTuple
 from core.errors import CommandError
 
 SCHEMA_VERSION = 2
+
+# Windows 文件名禁用字符（与界面层 safe_dirname 同一口径）
+_ILLEGAL_CHARS = '<>:"/\\|?*'
+
+
+def safe_filename(name):
+    """把算例名变成合法文件名（不含扩展名）。
+
+    算例名同时是目录名与核心 vsp3 文件名（FR-PRJ-04），所以清洗规则
+    必须只有一份实现：界面用它预览目录，命令层用它拼 vsp3 路径。
+    """
+    out = "".join("_" if (c in _ILLEGAL_CHARS or ord(c) < 32) else c
+                  for c in (name or "")).strip()
+    out = out.rstrip(". ")
+    return out or "未命名算例"
+
 
 # 产品版本：与 flyui/VERSION 的 VERSION= 保持一致（领域层不做 IO，故用常量）
 APP_VERSION = "0.2.0"
@@ -396,6 +413,10 @@ class Component:
     density: float = None         # 手工覆盖的密度 kg/m³，优先于材料
     mass_mode: str = "volume"     # volume=体积×密度 / areal=面积×单位面积质量
     areal_mass: float = None      # 单位面积质量 kg/m²
+    # 用户显式改过的参数键（FR-IO-07 覆盖层合并依据）。
+    # 只有它里面列出的键才有资格盖掉 vsp3 反解值：没改过的参数必须跟随几何文件，
+    # 否则"在 OpenVSP 里改了翼展、回 FlyUI 却还是旧值"。
+    touched: list = field(default_factory=list)
 
     @property
     def module(self):
@@ -453,6 +474,8 @@ class Component:
             d["mass_mode"] = self.mass_mode
         if self.areal_mass is not None:
             d["areal_mass"] = self.areal_mass
+        if self.touched:
+            d["touched"] = sorted(set(self.touched))
         return d
 
     @classmethod
@@ -468,6 +491,7 @@ class Component:
             density=d.get("density"),
             mass_mode=d.get("mass_mode", "volume"),
             areal_mass=d.get("areal_mass"),
+            touched=list(d.get("touched") or []),
         )
 
 
@@ -1091,9 +1115,26 @@ class Case:
     connections: list = field(default_factory=list)
     results: list = field(default_factory=list)
     assumptions: list = field(default_factory=list)
+    # 核心 vsp3（v1.5 算例包口径）：算例根目录下与算例同名的成对文件。
+    # core_vsp3 空表示"沿用 <算例名>.vsp3"，便于旧算例不写这个字段也能用。
+    core_vsp3: str = ""
+    vsp3_sha256: str = ""          # 上次写回时核心文件的 SHA-256（识别外部修改）
+    geom_hash: str = ""            # 上次写回时的几何快照哈希（决定保存是否重建）
     # 运行期字段，不入盘
     saved_revision: int = field(default=-1, repr=False)
     source_path: str = field(default=None, repr=False)
+
+    # ---------- 核心文件 ----------
+
+    def core_vsp3_file(self):
+        """核心 vsp3 文件名（不含目录）。"""
+        return self.core_vsp3 or (safe_filename(self.name) + ".vsp3")
+
+    def core_vsp3_path(self):
+        """核心 vsp3 绝对路径；算例尚未落盘时返回 None。"""
+        if not self.source_path:
+            return None
+        return os.path.join(self.source_path, self.core_vsp3_file())
 
     # ---------- 查询 ----------
 
@@ -1197,6 +1238,7 @@ class Case:
             density=src.density,
             mass_mode=src.mass_mode,
             areal_mass=src.areal_mass,
+            touched=list(src.touched),
         )
         self.components.append(comp)
         return comp
@@ -1221,6 +1263,16 @@ class Case:
         touched = set(comp.params.get("sec_touched") or [])
         touched.add(key)
         comp.params["sec_touched"] = sorted(touched)
+
+    def _mark_touched(self, comp, key):
+        """记下用户显式改过的参数键（FR-IO-07 覆盖层合并的唯一依据）。
+
+        与 `sec_touched` 的区别：那个是给内核看的"逐段生效白名单"，
+        这个给上层看的"哪些键能盖掉 vsp3 反解值"。联动与父子跟随
+        直接改 params、不经过 set_param，所以不会被误记成用户意图。
+        """
+        if key not in comp.touched:
+            comp.touched.append(key)
 
     # ---------- 父子级与相对位置（2026-11-07） ----------
 
@@ -1362,6 +1414,7 @@ class Case:
                     ensure_section_shape_fields(comp.params, idx, text, base=base)
             # 逐段的枚举（形状/翼型）同样要记 touched，否则内核不认它
             self._mark_section_touched(comp, key)
+            self._mark_touched(comp, key)
             return {"id": cid, "key": key, "old": old, "new": text, "linked": []}
 
         try:
@@ -1386,6 +1439,7 @@ class Case:
         # 没改过的仍按整体参数推导的默认外形。少了这一步，界面上的
         # 建议值会把整体参数的效果盖掉——改机长却不生效。
         self._mark_section_touched(comp, key)
+        self._mark_touched(comp, key)
 
         # 段数变化 → 重新铺开逐段参数（加段继承整体值，减段丢弃多余键）
         count_spec = SEG_COUNT_SPEC.get(comp.role)
@@ -1799,6 +1853,9 @@ class Case:
             },
             "results": list(self.results),
             "assumptions": list(self.assumptions),
+            "core_vsp3": self.core_vsp3,
+            "vsp3_sha256": self.vsp3_sha256,
+            "geom_hash": self.geom_hash,
         }
 
     @classmethod
@@ -1823,6 +1880,9 @@ class Case:
             connections=[dict(c) for c in model.get("connections", [])],
             results=d.get("results", []),
             assumptions=d.get("assumptions", []),
+            core_vsp3=d.get("core_vsp3") or "",
+            vsp3_sha256=d.get("vsp3_sha256") or "",
+            geom_hash=d.get("geom_hash") or "",
         )
         case._drop_deprecated_params()
         return case
@@ -1865,6 +1925,10 @@ class Case:
             if "sec_touched" in params:
                 params["sec_touched"] = [k for k in (params["sec_touched"] or [])
                                          if k in params]
+            if comp.touched:
+                # touched 里可能留着已废弃的键：留着会在合并时把不存在的参数
+                # 塞回模型，等于凭旧账造数据
+                comp.touched = [k for k in comp.touched if k in params]
 
 
 # ---------------------------------------------------------------- 内置模板（FR-MDL-21）

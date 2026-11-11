@@ -17,9 +17,11 @@ from app.undo import UndoStack
 from infra.case_repo import JsonCaseRepository
 from infra.clock import SystemClock
 from infra.license.local import make_license
+from infra.library.local import LocalModelLibrary
 from infra.meshio import ObjMeshIO
 import app.commands.core_cmds  # noqa: F401  注册命令
 import app.commands.check_cmds  # noqa: F401  M3 校验命令
+import app.commands.library_cmds  # noqa: F401  模型库命令
 
 
 class Engine:
@@ -38,6 +40,8 @@ class Engine:
         self.geometry = self._make_backend(backend)
         self.undo = UndoStack()
         self.license = make_license(license_path, clock=self.clock)
+        # 模型库是用户级资产，跨算例存在；它持有后端只为"解析素材详情"
+        self.library = LocalModelLibrary(backend=self.geometry, clock=self.clock)
         # 会话级 ctx：所有命令共用，命令内替换 case 即刻生效
         self.ctx = CommandContext(
             case=None,
@@ -49,7 +53,8 @@ class Engine:
                     "geometry_backend": self.geometry,
                     "backend_name": self.geometry.name,
                     "undo": self.undo,
-                    "license": self.license},
+                    "license": self.license,
+                    "library": self.library},
         )
         self.events.subscribe(self._on_event)
         self.dispatcher = Dispatcher(self._make_ctx, self.tasks, self.events,
@@ -89,6 +94,9 @@ class Engine:
         self.geometry = self._make_backend(kind)
         self.ctx.config["geometry_backend"] = self.geometry
         self.ctx.config["backend_name"] = self.geometry.name
+        # 模型库解析素材详情也走这个后端，换了必须同步，否则它会指着已关掉的内核
+        if getattr(self, "library", None) is not None:
+            self.library.backend = self.geometry
         shutdown = getattr(old, "shutdown", None)
         if callable(shutdown):
             shutdown()

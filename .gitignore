@@ -26,6 +26,7 @@ validation/*.vsp3
 src/v0.2/acceptance_*.json
 src/v0.2/mapping_report.json
 src/v0.2/flyui/shots/*.png
+src/v0.2/flyui/tools/verify_*_result.json
 
 # ---- OpenVSP 直接导出的临时结果 ----
 .vsptime

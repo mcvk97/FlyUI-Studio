@@ -1,6 +1,16 @@
-# 模型库（含模板库）· 占位
+# 模型库（含模板库）
 
-**当前状态：空目录，预留位置。按用户决定暂缓开发。**
+**当前状态（2026-11-11）：外部 vsp3 素材库已实现**，但形态与下面的"复制入库"不同——
+先做的是**索引式**：扫描用户指定的目录，素材留在原处，不复制、不改名。
+
+- 实现：`infra/library/local.py`（`LocalModelLibrary`，AssetPort 实现）
+- 命令：`library.dirs / addDir / removeDir / list / inspect / newCase`
+- 界面：「模型」功能区（`host/panels/library_panel.py`）
+- 配置与索引缓存：`%APPDATA%\FlyUI Studio\library.json`（`FLYUI_LIBRARY` 可覆盖）
+- 验收：`tools/verify_library.py`（12 步）
+
+索引式的取舍：素材改了立刻反映，不用维护第二份副本；代价是文件被搬走后条目失效。
+**下面的目录形状仍然是"入库式"资产的约定**，等做加密分发与资产包时按它来。
 
 用户 2026-11-06 明确：
 
@@ -58,5 +68,5 @@ assets/library/
 
 ## 现在能做什么
 
-目录存在、契约写在 `core/ports.py:AssetPort` 里，其它什么都没有。
-导入 `.vsp3` 的功能等用户下指令再开发。
+外部素材库可用（见文首）。入库式资产包（复制到 `assets/library/<item_id>/`、加密、
+版本与来源校验）仍未开发，目录先留空。

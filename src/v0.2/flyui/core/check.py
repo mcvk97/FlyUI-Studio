@@ -27,7 +27,10 @@ from core.rules.library import collect_facts, evaluate
 SCHEMA_VERSION = "1.0"
 
 # 哈希范围要排除的顶层字段：这些变了不代表几何变了
-_HASH_EXCLUDE = ("updated_at", "created_at", "results", "revision")
+# core_vsp3 / vsp3_sha256 / geom_hash 是"写回结果"的记账字段，
+# 不排除会自激：写回改了哈希 → 下一次保存又误判成几何变更。
+_HASH_EXCLUDE = ("updated_at", "created_at", "results", "revision",
+                 "core_vsp3", "vsp3_sha256", "geom_hash")
 
 
 def snapshot_hash(case):
@@ -44,6 +47,26 @@ def snapshot_hash(case):
     for c in model.get("connections") or []:
         c.pop("note", None)
     raw = json.dumps(d, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return "sha256:" + hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+# 参与"几何指纹"的部件字段：这些变了，vsp3 必须重写
+_GEOM_FIELDS = ("role", "parent", "params", "material", "density",
+                "mass_mode", "areal_mass")
+
+
+def geometry_hash(case):
+    """几何指纹：决定"保存时要不要重建核心 vsp3"（FR-PRJ-05）。
+
+    与 `snapshot_hash` 的区别：这里只算**会改变几何或要写进 vsp3** 的东西。
+    部件名、可见性、id 不参与——改个名字或勾一下可见性，不该付出
+    一次 0.6 秒的重建。顺序参与，因为内核按顺序给几何命名 `c{i}_{role}`。
+    """
+    comps = []
+    for c in (case.components if case is not None else []):
+        comps.append({k: getattr(c, k, None) for k in _GEOM_FIELDS})
+    raw = json.dumps(comps, sort_keys=True, ensure_ascii=False,
+                     default=str, separators=(",", ":"))
     return "sha256:" + hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 

@@ -35,6 +35,8 @@ from host import theme                              # noqa: E402
 from host.function_rail import FUNCTIONS            # noqa: E402
 from host.main_window import MainWindow             # noqa: E402
 from host.panels.data_panel import DataPanel        # noqa: E402
+from host.panels.export_panel import ExportPanel    # noqa: E402
+from host.panels.library_panel import LibraryPanel  # noqa: E402
 from host.panels.param_panel import ParamPanel      # noqa: E402
 from host.panels.placeholder_panel import PlaceholderPanel   # noqa: E402
 from host.theme import init_app                     # noqa: E402
@@ -132,13 +134,25 @@ def main():
     print("\n[6] 页面归属")
     check("参数页 = 参数面板", isinstance(win.pages["params"], ParamPanel))
     check("报告页 = 数据面板", isinstance(win.pages["report"], DataPanel))
-    for key in ("model", "render", "export", "ai"):
+    lib = win.pages["model"]
+    # 2026-11-11：模型页从占位页换成模型库（外部 vsp3 素材库）
+    check("模型页 = 模型库（表格 + 建算例入口）",
+          isinstance(lib, LibraryPanel) and lib.table.columnCount() == 3
+          and lib.btn_new.text().startswith("用此模型"),
+          type(lib).__name__)
+    exp = win.pages["export"]
+    # 2026-11-11：导出页从占位页换成导出面板（vsp3 / STL / 三视图 / 参数表）
+    check("导出页 = 导出面板（含四个导出入口）",
+          isinstance(exp, ExportPanel) and exp.btn_views.text().startswith("导出三视图")
+          and exp.btn_csv.text().startswith("导出参数表"),
+          type(exp).__name__)
+    for key in ("render", "ai"):
         page = win.pages[key]
         if not isinstance(page, PlaceholderPanel):
             check(f"{key} 页是占位页", False, type(page).__name__)
             break
     else:
-        check("模型/渲染/导出/AI 为占位页（留出空间）", True, "4 页")
+        check("渲染/AI 为占位页（留出空间）", True, "2 页")
     hint = win.pages["render"].lbl_state.text()
     check("占位页写明「已预留」而不是空白", "预留" in hint, hint)
 
