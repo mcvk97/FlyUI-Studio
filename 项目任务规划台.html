@@ -209,8 +209,8 @@ footer a:hover{color:var(--mint)}
 
 <script>
 const P = {
-  ver: "v0.5.2",
-  updated: "2026-11-10",
+  ver: "v0.6.0",
+  updated: "2026-11-12",
   repo: "https://github.com/mcvk97/FlyUI-Studio",
 
   stages: [
@@ -219,8 +219,8 @@ const P = {
     {id:"M2",   name:"参数化",   pct:100, s:"done"},
     {id:"M3",   name:"几何校验", pct:70,  s:"act"},
     {id:"M3.5", name:"映射对齐", pct:100, s:"done"},
-    {id:"M3.6", name:"vsp3 互通", pct:72, s:"act"},
-    {id:"M4",   name:"报告生成", pct:0,   s:""},
+    {id:"M3.6", name:"vsp3 互通", pct:100, s:"done"},
+    {id:"M4",   name:"报告生成", pct:8,   s:"act"},
     {id:"M5",   name:"收口交付", pct:0,   s:""}
   ],
 
@@ -240,7 +240,7 @@ const P = {
         {t:"字号语义层级", n:"TITLE 16 / HEAD 14 / BODY 13 / DESC 12 / MICRO 11，全局统一引用", s:"done"},
         {t:"四栏版面", n:"功能栏 66 px → 部件树 → 整机/部件预览 → 功能区；部件树与预览常驻", s:"done"},
         {t:"功能栏六项互斥", n:"模型 / 参数 / 渲染 / 导出 / 报告 / AI，默认落在参数页", s:"done"},
-        {t:"功能区一次只开一页", n:"QStackedWidget；参数与报告已实现，其余四页为占位页并写明计划", s:"done"},
+        {t:"功能区一次只开一页", n:"QStackedWidget；参数 / 报告 / 模型 / 导出已实现，渲染与 AI 为占位页并写明计划", s:"done"},
         {t:"参数行两段式", n:"参数名+说明同行、滑块+数字框下一行；长说明自动省略不撑破面板", s:"done"},
         {t:"截面编辑分区", n:"#0/#1 标签页 + 新增/复制/删除 + 类型下拉 + 逐截面字段", s:"done"},
         {t:"质量属性移入报告页", n:"结论表在上、材料/密度录入在下，改完立刻看到质量变化", s:"done"},
@@ -295,32 +295,32 @@ const P = {
         {t:"逐站位垂向偏心", n:"ZLocPercent 逐站位可写，此前是空转参数，现已接通", s:"done"},
         {t:"截面增删复制", n:"命令层 model.insertSection / removeSection / copySection", s:"done"}
       ]},
-      { code:"项目管理", d:4, h:3, n:13, tasks:[
+      { code:"项目管理", d:9, h:0, n:13, tasks:[
         {t:"算例存档读写 / 复制与撤销重做", n:"快照式 50 步；重开数值一致", s:"done"},
         {t:"新建算例（名称+模板+位置）", n:"目录 = 位置/名称；一张对话框填完；非空目录二次确认", s:"done"},
         {t:"打开算例（选 case.json）", n:"不再只能选目录；拖放 .json/.vsp3 直接打开", s:"done"},
         {t:"脏检查与标题栏", n:"标题 = 算例名 * + 目录；新建/打开前问保存/放弃/取消", s:"done"},
-        {t:"另存为 + 最近打开（≤10）", n:"非空目录确认；失效条目置灰标明缺失", s:"done"},
+        {t:"另存为 + 最近打开（≤10）", n:"非空目录确认；失效条目置灰；核心 vsp3 一起复制过去", s:"done"},
         {t:"目录补建与错误分型", n:"缺 CAD/Check/Report/log 自动补并提示；损坏/选错文件分开提示", s:"done"},
         {t:"五层架构 + 45 条命令", n:"命令 / 引擎 / 异步任务 / 事件；异步 args 用闭包包进任务", s:"done"},
-        {t:"新建即写出核心 vsp3", n:"目标态：新建完成时目录里就有可打开的 vsp3", s:"todo", id:"PRJ-02"},
-        {t:"保存双写（vsp3 + case.json）", n:"目标态：保存先重建再写回，禁止复制旧文件", s:"todo", id:"PRJ-05"},
-        {t:"打开优先读 vsp3 + touched 合并", n:"目标态：touched 键用 FlyUI 记录，其余用 vsp3 反解值", s:"todo", id:"PRJ-03"},
-        {t:"核心 vsp3 落在根目录并与算例同名", n:"目标态：替代现在的 CAD/model.vsp3", s:"todo", id:"PRJ-09"},
+        {t:"新建即写出核心 vsp3", n:"vsp3 + case.json + 四子目录一次写完；任一步失败删本次新建目录", s:"done"},
+        {t:"保存双写（vsp3 + case.json）", n:"几何指纹变了才重建写回，未变只写 case.json——改个部件名不再白等一次重建", s:"done"},
+        {t:"打开优先读 vsp3 + touched 合并", n:"case.json 打底 → 反解核心 vsp3 → 覆盖层合并；touched 键优先，冲突逐条进日志", s:"done"},
+        {t:"核心 vsp3 落在根目录并与算例同名", n:"Case.core_vsp3_path() 是唯一来源：新建 / 保存 / 导出 / 迁移都走它", s:"done"},
         {t:".flycase 打包 / 解包", n:"单文件 zip，拖入即整体打开", s:"todo", id:"PRJ-11"},
-        {t:"旧结构迁移（CAD/model.vsp3 → 根目录）", n:"提示升级、旧文件留 .bak、幂等", s:"todo", id:"PRJ-12"}
+        {t:"旧结构迁移（CAD/model.vsp3 → 根目录）", n:"case.migrate：提示后迁移、原文件留 .bak、幂等", s:"done"}
       ]},
-      { code:"vsp3 互通（2026-11-10）", d:6, h:0, n:9, tasks:[
+      { code:"vsp3 互通（2026-11-10）", d:7, h:0, n:9, tasks:[
         {t:"导出 .vsp3（含密度）", n:"写临时文件 → 内核回读自检 → 原子替换；中文+空格路径实测通过", s:"done"},
-        {t:"导出后一键用 OpenVSP 打开", n:"导出完成弹窗给「用 OpenVSP 打开 / 打开所在文件夹」，定位内核实际使用的那套 vsp.exe", s:"done"},
+        {t:"导出后一键用 OpenVSP 打开", n:"完成弹窗给「用 OpenVSP 打开 / 打开所在文件夹」，定位内核实际使用的那套 vsp.exe", s:"done"},
         {t:"单文件体检工具", n:"tools/check_vsp3.py：大小/版本/geom/回读/几何实测，现场排障用", s:"done"},
         {t:"部件默认显示（Shown 集）", n:"CompGeom 会把源 geom 踢进 Not_Shown → 导出前统一拨回；自检与验收都查这一项", s:"done"},
         {t:"反解 .vsp3 → 部件树 + 参数", n:"中性描述 + core/model/vsp3_map.py；6 部件往返参数逐项一致", s:"done"},
         {t:"三档保真度报告", n:"精确 / 降级 / 丢弃逐条列出，绝不静默丢件", s:"done"},
-        {t:"往返精度验收", n:"tools/verify_vsp3.py 12 项：包络/体积/质量偏差 0.000%", s:"done"},
-        {t:"渲染方案落盘（case.json.render）", n:"显示模式/边界/标注/密度/主题/相机，现在关掉即丢", s:"todo", id:"IO-09"},
-        {t:"外部修改识别（SHA-256）", n:"文件在 FlyUI 之外被改过时提示并让用户选", s:"todo", id:"IO-09b"},
-        {t:"分件 STL/OBJ 与 STEP", n:"逐件清场导出；STEP 仍待第三方验证", s:"todo", id:"EXP-02"}
+        {t:"往返精度验收", n:"tools/verify_vsp3.py 15 项：包络 / 体积 / 质量偏差 0.000%", s:"done"},
+        {t:"外部修改识别（SHA-256）", n:"哈希写进 case.json；打开时不符即提示「文件在 FlyUI 之外被改过」，参数按文件合并", s:"done"},
+        {t:"渲染方案落盘（case.json.render）", n:"显示模式/边界/标注/密度/主题/相机，现在关掉即丢", s:"todo", id:"IO-07"},
+        {t:"分件 STL/OBJ 与 STEP", n:"整机 STL 已交付；分件（EXP-04）与 STEP（待第三方验证）仍未做", s:"todo", id:"EXP-02"}
       ]},
       { code:"设计检查", d:18, h:0, n:23, tasks:[
         {t:"基础几何量 A1–A5", n:"湿面积 / 封闭体积 / 包围盒 / 退化面 / 逐件明细", s:"done"},
@@ -337,8 +337,13 @@ const P = {
       { code:"报告生成", d:0, h:0, n:11, tasks:[
         {t:"中文技术报告", n:"M4 阶段，11 条需求未开始", s:"todo"}
       ]},
-      { code:"导出", d:0, h:0, n:6, tasks:[
-        {t:"STEP / IGES / 下游交付封装", n:"6 条需求未开始", s:"todo"}
+      { code:"导出", d:4, h:0, n:6, tasks:[
+        {t:"整机 STL（二进制 / ASCII）", n:"自写二进制（裁剪版 VTK 没有 vtkSTLWriter）；字节数 = 84+50n、法向单位化，已自检", s:"done"},
+        {t:"三视图 PNG / PDF", n:"前 / 俯 / 侧 / 等轴测，A4 无标注；三个正交视图共用同一比例，等轴测单独取景。PDF 为 300 dpi 位图版（无矢量导出器，已标注降级）", s:"done"},
+        {t:"参数表 CSV", n:"UTF-8 BOM + CRLF；含逐截面 / 逐段与质量口径，取数与报告附录同源", s:"done"},
+        {t:"导出前置检查", n:"export.ready：算例未落盘才禁用；参数改动只提示「将重建」，因为导出自身会重建", s:"done"},
+        {t:"分件 STL / OBJ", n:"逐件清场导出，按部件名命名", s:"todo", id:"EXP-04"},
+        {t:"交付物清单视图", n:"一次列出 vsp3 / STL / 校验 / 报告及时间戳与哈希", s:"todo", id:"EXP-08"}
       ]},
       { code:"自然语言驱动", d:0, h:0, n:8, hold:true, tasks:[
         {t:"中文参数字典 + 规则解析 + 强制预览", n:"特色功能，后续开发；已留 NlPort 接口", s:"hold"}
@@ -349,8 +354,16 @@ const P = {
     ]},
 
     { name:"③ 专业资产层", desc:"受授权门控", mods:[
-      { code:"模型库（含模板）", d:0, h:0, n:9, hold:true, tasks:[
-        {t:"导入已有 .vsp3 + 索引与元数据", n:"模型库与模板库是一回事；素材大部分已有", s:"hold"}
+      { code:"模型库（含模板）", d:2, h:1, n:9, tasks:[
+        {t:"外部 .vsp3 素材库（索引式）", n:"扫描指定目录、不动用户文件；列表只读大小与时间，反解按选中行触发并按 (大小, 修改时间) 缓存", s:"done"},
+        {t:"一键实例化", n:"选中素材 → 复制 vsp3 建算例包 → 反解成可编辑参数模型；与「导入 OpenVSP 工程」共用同一段代码", s:"done"},
+        {t:"3D 缩略图", n:"按 sha256 缓存、只渲染选中项；当前是文字卡片", s:"todo", id:"AST-04b"},
+        {t:"入库式资产包", n:"复制进 assets/library/&lt;id&gt;/ + meta.json + 来源校验", s:"todo", id:"AST-03"},
+        {t:"资产包加密（密钥由许可派生）", n:"FR-AST-03，M5 阶段", s:"todo"},
+        {t:"授权门（professional）", n:"读素材前判 feature=professional；当前授权骨架恒放行", s:"todo"},
+        {t:"参数数据库", n:"另一类资产（典型值范围 / 材料 / 经验系数），未开始", s:"todo"},
+        {t:"模板一键新建（预填参数 + 结构连接）", n:"模板就是参数预置好的模型，模型库与模板库是一回事", s:"todo"},
+        {t:"资产版本与更新提示", n:"旧版本包能读、新版本包在旧软件上给明确提示", s:"todo"}
       ]},
       { code:"参数数据库", d:0, h:0, n:5, hold:true, tasks:[
         {t:"典型参数范围 / 材料库 / 经验系数", n:"没有来源的数不入库", s:"hold"}
@@ -383,7 +396,8 @@ const P = {
     {t:"参数数据库的数据来源", n:"你提供，还是按公开资料整理后你审？未定前不编数据", r:"待定"},
     {t:"分件 STL/OBJ 与 STEP 的优先级", n:"vsp3 已可交付；下一步是先做分件网格（下游常用）还是先攻 STEP（风险在曲面质量）", r:"待定"},
     {t:"渲染方案存哪", n:"放 case.json 的 render 段（简单）还是独立 render.json（可直接拷给别的算例）", r:"待定"},
-    {t:"老算例升级策略", n:"打开旧结构时一律询问升级，还是默认静默升级只留 .bak", r:"待定"}
+    {t:"报告技术路线（R12-TV-08）", n:"A：Markdown → LaTeX → PDF（排版最规范，用户端要装 TeX）；B：HTML + 浏览器打印（零依赖，公式靠 MathJax）；C：先出 HTML、PDF 后置", r:"待定"},
+    {t:"三视图 PDF 是否必须矢量", n:"当前 300 dpi 位图版；要真矢量得引第三方 PDF 库或换 VTK 构建。是否接受位图版作为首版交付", r:"待定"}
   ],
 
   risks: [
@@ -397,6 +411,19 @@ const P = {
   ],
 
   logs: [
+    {v:"v0.6.0", date:"2026-11-11", items:[
+      "<b>算例包成形（v1.5 口径落地）</b>：核心文件改为 <code>&lt;算例目录&gt;/&lt;算例名&gt;.vsp3</code>，新建 / 保存 / 导出 / 迁移共用 <code>Case.core_vsp3_path()</code>；新建即写出完整成果包（vsp3 + case.json + CAD/Check/Report/log），任一步失败删掉本次新建的目录",
+      "<b>保存双写</b>：几何指纹（参数 / 父子关系 / 材料密度，<b>不含</b>名称与可见性）变了才重建写回 vsp3，没变只写 case.json——改个部件名不再白等一次重建",
+      "<b>打开先读文件再合并</b>：<code>case.json</code> 打底 → 反解核心 vsp3 → 覆盖层合并；<code>touched</code>（用户显式改过的参数键）优先、其余跟随文件，冲突逐条进日志。哈希不符时提示「文件在 FlyUI 之外被改过」",
+      "<b>旧结构迁移</b>：<code>case.migrate</code> 把 <code>CAD/model.vsp3</code> 提到根目录，原文件留 <code>.bak</code>、幂等；打开时只提示，不擅自搬用户的文件",
+      "<b>修「OpenVSP 读中文文件名崩进程」</b>：同一份内容，<code>旧算例.vsp3</code> 必崩、<code>算例.vsp3</code> 正常，目录名含中文无影响——像是 C 层路径转换在 basename 上越界。改为读之前复制成 ASCII 临时名，导出临时文件同理；另外 <code>ReadVSPFile</code> 成功时返回 None，只能认 False 为失败",
+      "<b>模型库（外部 vsp3 素材库）</b>：「模型」功能区由占位页改为素材库——选目录 → 列表 → 点中一行看部件构成与机长/翼展 → 一键新建算例包。素材原地不动、不改名；列表只读文件大小与时间，反解按行触发并按（大小, 修改时间）缓存；文件改动或消失都单独标注，不静默丢",
+      "<b>导出四项</b>：整机 STL（二进制 / ASCII）、三视图（前 / 俯 / 侧 / 等轴测，A4 无标注，PNG 300 dpi + PDF）、参数表 CSV（UTF-8 BOM，含逐截面 / 逐段与质量口径）、导出前置检查；「导出」功能区同步换成真页面",
+      "两处<b>硬限制如实标注</b>：裁剪版 VTK 没有 <code>vtkSTLWriter</code>（STL 自己写二进制）、也没有矢量 PDF 导出器（PDF 为 300 dpi 位图版，页脚与界面都写明降级）",
+      "顺手修两个「数据对、画不出」的 bug：<code>read_obj</code> 漏减组基址，第二个部件起面索引越界被丢（三视图初版只剩机身和半片机翼）；<code>ComputeVisiblePropBounds()</code> 在 mapper 未 Update 时只算到第一个部件，相机按「只有机身」取景",
+      "验收：<code>verify_case_package</code> 15/15、<code>verify_library</code> 12/12、<code>verify_export</code> 14/14；回归 accept 7 / M2 16 / M3 18 / 内核 7 / vsp3 15 / 映射 41 / 界面 17 / 布局 34 / 文件 e2e 15",
+      "<b>PDF 与矢量</b>：三视图 PDF 目前是位图版；要不要引第三方 PDF 库或换 VTK 构建改出真矢量，已列进「等你决定」"
+    ]},
     {v:"v0.5.2", date:"2026-11-10", items:[
       "<b>修「导出的部件在 OpenVSP 里全是 No Show」</b>：定位到 <code>analyze()</code> 跑 CompGeom 之后，OpenVSP 会把所有源 geom 从 <code>Shown</code> 集挪进 <code>Not_Shown</code> 集（内部把它当成「用 Mesh 代理显示」的副作用）。实测时间线：build 后 True → analyze 后 False → 一直保持，于是导出文件打开就是「No Show」",
       "<b>修法</b>：导出前 <code>_show_all()</code> 把每个 geom 拨回 <code>SET_SHOWN</code>、移出 <code>SET_NOT_SHOWN</code>；写后自检除了核 geom 数，还核「每个部件都在 Shown 集」，不满足就报错不落盘",
