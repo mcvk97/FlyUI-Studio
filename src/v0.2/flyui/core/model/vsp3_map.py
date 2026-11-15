@@ -12,12 +12,26 @@
 
 实现上分两步：内核把 vsp3 读成"中性描述"（infra/kernel/worker.py:do_import），
 这里把描述翻译成 Case。内核不认识 FlyUI 的 role，本模块不认识 OpenVSP 的 API。
+
+2026-11-14 模板化改造（用户给的 5 份真实模型逼出来的 5 个坑）：
+
+- **单位**：vsp3 不存模型单位（`LenUnit` 只是导出设置），737/F-16 等按英尺建模，
+  S-97 按米。库内混用 → 必须以模板声明 `unit` 换算，否则差 3.28 倍。
+- **基准归一化**：FlyUI 的机身没有位置参数（机身在核心里固定 0..L），
+  所以必须把**主机身的 X/Y/Z** 当作偏移量，把整机平移到"机头在 x=0"。
+  不这么做，F-16 的机身会留在 -25、机翼留在 -10，整机错位。
+- **逐段值必须登记 `sec_touched`**：内核只写白名单里的逐段键，
+  只往 params 里塞值等于没写（737 的翼尖小翼、F-16 的垂尾后掠都会静默丢失）。
+- **件名要保留**：`VerticalTail`/`Inlet`/`Canopy` 反解成"垂尾/进气道/座舱"，
+  自动编号的"主翼3"用户根本看不出是什么。
+- **角色判定**：`Vert`/`Horz`/`V-tail`/`WingFin` 这些缩写必须认，
+  原来只匹配 "vertical"/"horizontal"，737 的垂尾被当成主翼、平尾被当成垂尾。
 """
 
 from __future__ import annotations
 
-from core.errors import CommandError
-from core.model.case import Case, param_spec
+from core.errors import CommandError          # noqa: F401  （保持既有导入面）
+from core.model.case import NACA4_RE, Case, param_spec
 
 # OpenVSP XSec 形状码 → 界面形状名（与 worker.SHAPE_CODES 一一对应）
 SHAPE_BY_CODE = {
@@ -26,22 +40,88 @@ SHAPE_BY_CODE = {
     2: "椭圆",     # XS_ELLIPSE
     3: "超椭圆",   # XS_SUPER_ELLIPSE
     4: "圆角矩形",  # XS_ROUNDED_RECTANGLE
+    5: "通用",     # XS_GENERAL_FUSE —— 2026-11-14 起支持（F-16 机身就是它）
 }
 
 # 形状 → 描述里的尺寸键（宽/高）。"圆"只有一个直径。
 SHAPE_SIZE_KEYS = {
     "圆": (("diameter", ("Circle_Diameter", "Diameter")),),
+    "通用": (("width", ("Width",)),
+             ("height", ("Height",)),
+             ("top_str", ("TopStr",)),
+             ("bot_str", ("BotStr",)),
+             ("low_str", ("LowStr",)),
+             ("up_str", ("UpStr",)),
+             ("corner_radius", ("CornerRad",)),
+             ("max_width_loc", ("MaxWidthLoc",)),
+             ("top_tan_angle", ("TopTanAngle",)),
+             ("bot_tan_angle", ("BotTanAngle",)))
+             + tuple((f"{k}_{f}", ("%s%s" % ({"top_l": "TopL", "top_r": "TopR",
+                                              "bot_l": "BottomL", "bot_r": "BottomR"}[k],
+                                             {"angle": "Angle", "curve": "Curve",
+                                              "slew": "Slew",
+                                              "strength": "Strength"}[f]),))
+                    for k in ("top_l", "top_r", "bot_l", "bot_r")
+                    for f in ("angle", "curve", "slew", "strength")),
     "椭圆": (("width", ("Ellipse_Width", "Width")),
              ("height", ("Ellipse_Height", "Height"))),
+    # 超椭圆的方度指数以前没反解 → 截面退化成椭圆（m=n=2），
+    # S-97 机身体积因此少了 17%（2026-11-15 修）。
     "超椭圆": (("width", ("Super_Width", "Width")),
-               ("height", ("Super_Height", "Height"))),
+               ("height", ("Super_Height", "Height")),
+               ("m_exp", ("Super_M",)),
+               ("n_exp", ("Super_N",)),
+               ("m_exp_bot", ("Super_M_bot",)),
+               ("n_exp_bot", ("Super_N_bot",)),
+               ("max_width_loc", ("Super_MaxWidthLoc",)),
+               ("top_bot_sym", ("Super_TopBotSym",))),
+    # 圆角矩形的圆角/斜切以前没反解（默认圆角 0）→ 截面比源文件"方"，
+    # 细长件体积偏大（737 发动机吊挂 29%，2026-11-15）。
     "圆角矩形": (("width", ("RoundedRect_Width", "Width")),
-                 ("height", ("RoundedRect_Height", "Height"))),
+                 ("height", ("RoundedRect_Height", "Height")),
+                 ("corner_radius", ("RoundRectXSec_Radius",)),
+                 ("radius_br", ("RoundRectXSec_RadiusBR",)),
+                 ("radius_bl", ("RoundRectXSec_RadiusBL",)),
+                 ("radius_tl", ("RoundRectXSec_RadiusTL",)),
+                 ("radius_sym", ("RoundedRect_RadiusSymmetryType",)),
+                 ("skew", ("RoundRect_Skew",)),
+                 ("vskew", ("RoundRect_VSkew",))),
 }
+
+# 机身截面里**无量纲**的字段：换算单位时不能乘缩放系数
+# （否则丰满度 0.83 会变成 0.253，机身当场瘦一圈——2026-11-14 实测踩过）。
+DIMLESS_SECTION_FIELDS = {"top_str", "bot_str", "low_str", "up_str",
+                          "max_width_loc", "top_tan_angle", "bot_tan_angle",
+                          "m_exp", "n_exp", "m_exp_bot", "n_exp_bot",
+                          "top_bot_sym", "radius_sym", "skew", "vskew",
+                          "keystone", "key_corner",
+                          "top_l_angle", "top_l_curve", "top_l_slew", "top_l_strength",
+                          "top_r_angle", "top_r_curve", "top_r_slew", "top_r_strength",
+                          "bot_l_angle", "bot_l_curve", "bot_l_slew", "bot_l_strength",
+                          "bot_r_angle", "bot_r_curve", "bot_r_slew", "bot_r_strength"}
+
 
 # 角色判定优先级：机身要先落，尾翼的 arm 要靠主翼气动中心反推
 ROLE_ORDER = {"fuselage": 0, "main_wing": 1, "htail": 2, "vtail": 3,
               "pod": 4, "propeller": 5}
+
+# 文件单位 → 米。vsp3 里没有单位字段，只能由模板声明。
+UNIT_SCALES = {"m": 1.0, "ft": 0.3048, "in": 0.0254, "mm": 0.001}
+
+# 名字关键词 → 翼面角色。**按顺序匹配**：先认垂尾，再认平尾，剩下的算主翼。
+# "vert"/"horz" 这类缩写必须收：737 就叫他俩 Vert / Horz。
+_VTAIL_WORDS = ("vertical", "vtail", "v-tail", "v tail", "vert", "fin",
+                "rudder", "垂尾")
+_HTAIL_WORDS = ("horizontal", "htail", "h-tail", "h tail", "horz", "stab",
+                "elevator", "平尾")
+# 这些名字听起来像翼面，其实是别的件的整流罩（S-97 的 Rotor_fair、起落架整流罩）
+_FAIRING_WORDS = ("fair", "fairing", "strut", "support", "hub", "boom",
+                  "pivot", "tank", "systems", "human", "cg", "aero", "ref_",
+                  "gear", "tire", "origin")
+
+# 未开发/不可定位的几何类型（用户 2026-11-14 确认：跳过并在报告里列明）
+UNSUPPORTED_TYPES = ("stack", "custom", "blank", "human", "ellipsoid", "null",
+                     "bodyofrevolution", "sphere", "prop")
 
 
 # ---------------------------------------------------------------- 小工具
@@ -82,6 +162,9 @@ def _airfoil_of(xsec, note, where):
 
     只认 XS_FOUR_SERIES（7）：厚度/弯度/弯度位置三个参数能一一对回
     NACA abcd。别的（六系列、CST、文件翼型）只能降级，且必须说明。
+
+    2026-11-14 起界面支持任意 NACA 四位（`ParamSpec.free`），所以这里
+    **原样带出** 0005/0010/0015/0018 这些原来被替换掉的翼型。
     """
     parms = xsec.get("parms") or {}
     thick = parms.get("ThickChord")
@@ -91,22 +174,42 @@ def _airfoil_of(xsec, note, where):
         note("%s 的翼型不是四位系列，按默认 NACA 2412 生成" % where)
         return None
     try:
+        if float(thick) < 0.005:
+            # 厚度≈0 的是源文件的"翼尖收尾截面"（几何上退化成一条线），
+            # 不是翼型。以前被下限夹成 NACA 0001 当真翼型写进去，
+            # 737 主翼面板上显示的 0001 就是这么来的（2026-11-15 修）。
+            return None
         t = int(round(float(thick) * 100))
         c = int(round(float(camber or 0.0) * 100))
         p = int(round(float(loc or 0.4) * 10))
     except (TypeError, ValueError):
         note("%s 的翼型参数读不出，按默认 NACA 2412 生成" % where)
         return None
-    p = max(0, min(9, p))
-    if c == 0:
-        p = 0          # 对称翼型（弯度 0）不要拼出 "0412" 这种不存在的型号
-    return "NACA %d%d%02d" % (c, p, t)
+    t = max(1, min(40, t))
+    c = max(0, min(9, c))
+    p = 0 if c == 0 else max(0, min(9, p))
+    name = "NACA %d%d%02d" % (c, p, t)
+    if not NACA4_RE.match(name):
+        return None
+    return name
+
+
+def _name_role(name):
+    """按件名判翼面角色；判不出来返回 None。"""
+    low = (name or "").lower()
+    if any(w in low for w in _VTAIL_WORDS):
+        return "vtail"
+    if any(w in low for w in _HTAIL_WORDS):
+        return "htail"
+    if any(w in low for w in _FAIRING_WORDS):
+        return None                # 整流罩/支撑件，不算翼面
+    return None
 
 
 def _role_of(geom, note):
     """geom → 部件角色。先看名字，再看几何特征，都不行就丢掉。"""
     gtype = (geom.get("type") or "").lower()
-    name = (geom.get("name") or "").lower()
+    name = geom.get("name") or ""
     if gtype == "fuselage":
         return "fuselage"
     if gtype in ("pod", "bodyofrevolution"):
@@ -115,12 +218,11 @@ def _role_of(geom, note):
         return "propeller"
     if gtype != "wing":
         return None
-    if "vtail" in name or "vertical" in name or "垂尾" in name:
-        return "vtail"
-    if "htail" in name or "horizontal" in name or "平尾" in name:
-        return "htail"
-    if "main_wing" in name or "wing" in name:
-        return "main_wing"
+    by_name = _name_role(name)
+    if by_name:
+        return by_name
+    if any(w in name.lower() for w in _FAIRING_WORDS):
+        return None
     # 名字没信息量就看姿态：绕 X 转 90° + 无平面镜像 → 垂尾
     rot = _num(geom, "X_Rotation", 0.0)
     sym = _num(geom, "Sym_Planar_Flag", 2.0)
@@ -130,7 +232,13 @@ def _role_of(geom, note):
 
 
 def _clamp(role, key, value, params, note, where):
-    """按参数声明的范围夹一次。越界不报错但要记，否则几何会静默变形。"""
+    """按参数声明的范围**检查**一次：越界只记，不改值。
+
+    2026-11-14 改为不夹：机翼后掠 40°、垂尾 73°、V 尾上反 34.6°、风扇 24 叶
+    这些真实模型里的量，一夹就变成"看起来反解成功、几何却不对"。
+    界面范围（PARAM_SPECS.lo/hi）仍然只保护**手工输入**——
+    文件里带进来的值属于既有事实，要原样保留，否则模板就不忠实了。
+    """
     spec = param_spec(role, key, params)
     if spec is None:
         return None
@@ -138,21 +246,37 @@ def _clamp(role, key, value, params, note, where):
         v = float(value)
     except (TypeError, ValueError):
         return None
-    lo, hi = getattr(spec, "min", None), getattr(spec, "max", None)
+    lo, hi = getattr(spec, "lo", None), getattr(spec, "hi", None)
     if lo is not None and v < lo:
-        note("%s 的 %s=%g 低于下限 %g，已夹到下限量" % (where, spec.key, v, lo))
-        v = lo
-    if hi is not None and v > hi:
-        note("%s 的 %s=%g 高于上限 %g，已夹到上限量" % (where, spec.key, v, hi))
-        v = hi
+        note("%s 的%s=%g 小于界面范围下限 %g，已按原值保留（界面范围只约束手工输入）"
+             % (where, spec.cn, v, lo))
+    elif hi is not None and v > hi:
+        note("%s 的%s=%g 大于界面范围上限 %g，已按原值保留（界面范围只约束手工输入）"
+             % (where, spec.cn, v, hi))
     return v
+
+
+def _primary_fuselage(geoms, keep):
+    """挑主机身：优先 spec 里声明成 fuselage 的第一件，否则取最长的机身。"""
+    for g in geoms:
+        if keep and keep.get(g.get("name")) == "fuselage":
+            return g
+    fus = [g for g in geoms if (g.get("type") or "").lower() == "fuselage"]
+    if not fus:
+        return None
+    return max(fus, key=lambda g: _num(g, "Length", 0.0, group="Design"))
 
 
 # ---------------------------------------------------------------- 各类部件
 
-def _map_fuselage(geom, put, note):
+def _map_fuselage(geom, put, note, sc, off):
     length = _num(geom, "Length", 8.5, group="Design")
-    put("length", length, "长度")
+    put("length", length * sc, "长度")
+    # 机身位置（2026-11-14）：主机身被归一化到 0，其余机身件（进气道/座舱盖/
+    # 吊挂）保留相对主机的偏移。内核写这两个值时用相对模式，实测有效。
+    put("x_pos", (_num(geom, "X_Location", 0.0) - off[0]) * sc, "X 位置")
+    put("y_pos", (_num(geom, "Y_Location", 0.0) - off[1]) * sc, "Y 位置")
+    put("z_pos", (_num(geom, "Z_Location", 0.0) - off[2]) * sc, "Z 位置")
     xsecs = geom.get("xsecs") or []
     if len(xsecs) < 3:
         note("机身只有 %d 个截面（至少 3 个），按默认截面铺开" % len(xsecs))
@@ -160,11 +284,13 @@ def _map_fuselage(geom, put, note):
     middle = xsecs[1:-1]
     n = len(middle)
     if n < 3:
-        note("机身中间截面 %d 个，少于下限 3，已补齐为 3（按等分插值）" % n)
+        # 实测：源模型只有 1~2 个中间截面时，按 3 个重建更贴近原形
+        # （三点放样会外鼓，1 个中间截面的座舱盖体积反而差 17%）。
+        note("机身中间截面 %d 个（少于 3），按 3 个补齐放样" % n)
         n = 3
-    elif n > 12:
-        note("机身中间截面 %d 个，超过上限 12，只保留前 12 个" % n)
-        n = 12
+    elif n > 24:
+        note("机身中间截面 %d 个，超过上限 24，只保留前 24 个" % n)
+        n = 24
     put("sec_count", n, "截面数")
 
     for k in range(n):
@@ -174,10 +300,19 @@ def _map_fuselage(geom, put, note):
         idx = k + 1
         parms = src.get("parms") or {}
         shape = _shape_name(src.get("shape"), note, "机身截面 #%d" % (k + 1))
+        # 宽或高为 0 的截面是源文件里的"退化截面"（吊挂两端就是 0.396×0 的扁片）。
+        # 按椭圆/矩形建会被参数下限夹成 5 cm 厚，细长件的体积因此偏大近三成
+        # （737 发动机吊挂 28.7%，2026-11-15 修）。
+        if shape in ("椭圆", "圆角矩形", "超椭圆", "通用"):
+            w0 = float(src.get("width") or 0.0)
+            h0 = float(src.get("height") or 0.0)
+            if w0 <= 1e-6 or h0 <= 1e-6:
+                shape = "点"
         put("sec%d_shape" % idx, shape, "截面形状")
         put("sec%d_xloc" % idx, float(parms.get("XLocPercent", (k + 1) / (n + 1.0))),
             "截面位置")
-        put("sec%d_zoff" % idx, float(parms.get("ZLocPercent", 0.0)) * length,
+        # ZLocPercent 的量纲是"占机身长度的百分比"，换米要乘 length
+        put("sec%d_zoff" % idx, float(parms.get("ZLocPercent", 0.0)) * length * sc,
             "截面垂向偏心")
         for field, names in SHAPE_SIZE_KEYS.get(shape, ()):
             val = None
@@ -188,7 +323,8 @@ def _map_fuselage(geom, put, note):
             if val is None and field in ("width", "height"):
                 val = src.get(field)
             if val is not None:
-                put("sec%d_%s" % (idx, field), float(val), "截面尺寸")
+                k_sc = 1.0 if field in DIMLESS_SECTION_FIELDS else sc
+                put("sec%d_%s" % (idx, field), float(val) * k_sc, "截面尺寸")
         for key, nm in (("fwd_cluster", "FwdCluster"), ("aft_cluster", "AftCluster")):
             if nm in parms:
                 put("sec%d_%s" % (idx, key), float(parms[nm]), "截面聚类")
@@ -196,15 +332,25 @@ def _map_fuselage(geom, put, note):
     # 机头 / 机尾端截面：只接受"形状 + 该形状尺寸"（端盖选项实测无效，不做）
     for tail, src in ((0, xsecs[0]), (n + 1, xsecs[-1])):
         shape = _shape_name(src.get("shape"), note, "机身端截面")
+        # 端截面同理：宽或高为 0 是"退化截面"，按形状建会被下限夹厚
+        # （737 吊挂两端是 0.12×0 / 1.22×0 的扁片，夹成 5 cm 后体积多 29%）。
+        if shape in ("椭圆", "圆角矩形", "超椭圆", "通用"):
+            w0 = float(src.get("width") or 0.0)
+            h0 = float(src.get("height") or 0.0)
+            if w0 <= 1e-6 or h0 <= 1e-6:
+                shape = "点"
         put("sec%d_shape" % tail, shape, "端截面形状")
         parms = src.get("parms") or {}
         for field, names in SHAPE_SIZE_KEYS.get(shape, ()):
             val = next((parms[nm] for nm in names if nm in parms), None)
             if val is not None:
-                put("sec%d_%s" % (tail, field), float(val), "端截面尺寸")
+                k_sc = 1.0 if field in DIMLESS_SECTION_FIELDS else sc
+                put("sec%d_%s" % (tail, field), float(val) * k_sc, "端截面尺寸")
+        if "XLocPercent" in parms:
+            put("sec%d_xloc" % tail, float(parms["XLocPercent"]), "端截面位置")
 
 
-def _map_wing(geom, role, put, ctx, note, where):
+def _map_wing(geom, role, put, ctx, note, where, sc, off):
     sections = geom.get("sections") or []
     xsecs = geom.get("xsecs") or []
     total_span = _num(geom, "TotalSpan", 0.0, group="WingGeom")
@@ -212,22 +358,33 @@ def _map_wing(geom, role, put, ctx, note, where):
         # 有的文件只存半展（XSec_1.Span），补一次
         total_span = 2.0 * (sections[0].get("Span") or 0.0) if sections else 0.0
     if role == "vtail":
-        put("height", total_span or _num(geom, "TotalSpan", 1.6), "垂尾高度")
+        put("height", total_span * sc or 1.6, "垂尾高度")
     else:
-        put("span", total_span or 11.0, "翼展")
+        put("span", total_span * sc or 11.0, "翼展")
 
     n = max(1, len(sections) or len(xsecs) - 1)
     put("sec_count", n, "段数")
     if sections:
         first = sections[0]
-        put("root_chord", first.get("Root_Chord", 1.0), "根弦")
-        put("tip_chord", sections[-1].get("Tip_Chord", 0.6), "梢弦")
+        put("root_chord", (first.get("Root_Chord") or 1.0) * sc, "根弦")
+        put("tip_chord", (sections[-1].get("Tip_Chord") or 0.6) * sc, "梢弦")
+        put("sweep", first.get("Sweep") or 0.0, "后掠")
         if role != "vtail":
-            put("sweep", first.get("Sweep", 0.0), "后掠")
-            put("dihedral", first.get("Dihedral", 0.0), "上反")
-        else:
-            put("sweep", first.get("Sweep", 0.0), "后掠")
-        put("twist", first.get("Twist", 0.0), "扭转")
+            put("dihedral", first.get("Dihedral") or 0.0, "上反")
+        put("twist", first.get("Twist") or 0.0, "扭转")
+        # 翼面有 n+1 个站位（0 = 根，n = 梢）。界面的键只能写到站位 0..n-1
+        # （`sec{s}_airfoil` = 第 s 段，落在站位 s-1），**梢部站位只能靠整体翼型**。
+        # 所以：整体翼型取梢部站位的值，再逐段覆盖前面的站位——
+        # 这样 n+1 个站位全都能对上（F-16 翼根 5%、翼尖 10% 因此才不失真）。
+        afs = [_airfoil_of(x, note, "%s 第 %d 站位" % (where, i))
+               for i, x in enumerate(xsecs)]
+        if len(afs) > n + 1:
+            afs = afs[:n + 1]
+        if any(afs):
+            # 整体翼型 = **梢部**（最后一个有翼型的站位），与内核的覆盖规则
+            # 一致（整体先铺、逐段再盖）。收尾薄截面已在 _airfoil_of 里排除，
+            # 所以这里拿到的是真正的梢部翼型，不是 0001。
+            put("airfoil", next((a for a in reversed(afs) if a), ""), "翼型")
         for s in sections:
             i = int(s.get("index") or 1)
             if i > n:
@@ -236,66 +393,94 @@ def _map_wing(geom, role, put, ctx, note, where):
             # 而垂尾的逐段展长口径（Span=全高）与界面初值（半高）本来就不一致，
             # 写进去只会让参数表显示和原算例不一样，几何却一模一样。
             if "Span" in s and n > 1:
-                put("sec%d_span" % i, s["Span"], "段展长")
+                put("sec%d_span" % i, s["Span"] * sc, "段展长")
             if i == 1 and "Root_Chord" in s:
-                put("sec%d_root_chord" % i, s["Root_Chord"], "段根弦")
+                put("sec%d_root_chord" % i, s["Root_Chord"] * sc, "段根弦")
             if "Tip_Chord" in s:
-                put("sec%d_tip_chord" % i, s["Tip_Chord"], "段梢弦")
+                put("sec%d_tip_chord" % i, s["Tip_Chord"] * sc, "段梢弦")
             fields = [("sweep", "Sweep")]
             if role != "vtail":     # 垂尾没有上反/扭转这两个整体参数
                 fields += [("dihedral", "Dihedral"), ("twist", "Twist")]
             for f, nm in fields:
                 if nm in s:
                     put("sec%d_%s" % (i, f), s[nm], "段参数")
-            if i - 1 < len(xsecs):
-                af = _airfoil_of(xsecs[i - 1], note, "%s 第 %d 段" % (where, i))
-                if af:
-                    put("sec%d_airfoil" % i, af, "段翼型")
+            if i - 1 < len(afs) and afs[i - 1]:
+                put("sec%d_airfoil" % i, afs[i - 1], "段翼型")
     elif xsecs:
         note("%s 读不到逐段参数，按整体参数等比铺开" % where)
 
     # 位置：翼面/垂尾用 x_pos/z_pos（速度快的路径），尾翼用 arm 反推
     x_le = _num(geom, "X_Location", 0.0)
-    put("y_pos", _num(geom, "Y_Location", 0.0), "Y 位置")
-    put("z_pos", _num(geom, "Z_Location", 0.0), "Z 位置")
+    # 横向偏移只有**单侧件**（垂尾）才有意义；主翼/平尾是镜像件，
+    # 模型层已无 y_pos 参数，写进去只会成为无效键。
+    if role == "vtail":
+        put("y_pos", (_num(geom, "Y_Location", 0.0) - off[1]) * sc, "Y 位置")
+    elif abs(_num(geom, "Y_Location", 0.0) - off[1]) > 1e-6:
+        note("%s 在原模型里横向偏移 %.3f（镜像件不保留横向偏移，已归零）"
+             % (where, (_num(geom, "Y_Location", 0.0) - off[1]) * sc))
+    put("z_pos", (_num(geom, "Z_Location", 0.0) - off[2]) * sc, "Z 位置")
     if role in ("htail", "vtail"):
-        wing_ac = ctx.get("wing_ac")
-        if wing_ac is None:
-            note("%s 没有主翼的气动中心可参照，力臂按机翼默认位置估算" % where)
-            wing_ac = 3.3 + 0.25 * 1.6
-        rc = (sections[0].get("Root_Chord") if sections else None) or 1.0
-        put("arm", x_le - wing_ac + 0.25 * float(rc), "力臂")
+        # 尾翼用**绝对 X**（2026-11-14 起，与主翼同一口径）。
+        put("x_pos", (x_le - off[0]) * sc, "X 位置")
+        if role == "vtail":
+            # 布局：**默认单侧**（2026-11-15 校正）。
+            # 源文件里 Sym_Planar_Flag=2 的垂尾（S-97 就是）在原模型里仍然只画出
+            # 一片（实测源 bbox y 2.35~2.45 只有一片；CompGeom 的两行是同一片
+            # 被对称面拆成的左右两半）。照抄 flag 会让我们建出**第二片**，
+            # 体积直接 +87%。真正双垂尾的模型，源文件就是**两个独立 geometric**，
+            # 会各自映射成一个「垂尾」部件，不需要靠镜像。
+            flag = _num(geom, "Sym_Planar_Flag", 0.0)
+            put("sym", "单侧", "布局")
+            if abs(flag) >= 1.0:
+                note("%s 在源文件里开着镜像，但按单侧垂尾重建"
+                     "（镜像会在对侧再长一片，与源模型不符）" % where)
     else:
-        put("x_pos", x_le, "X 位置")
+        put("x_pos", (x_le - off[0]) * sc, "X 位置")
         put("incidence", _num(geom, "Y_Rotation", 0.0), "安装角")
-        # 主翼气动中心供尾翼反解使用（与 worker._wing_ac 同一公式）
-        rc = (sections[0].get("Root_Chord") if sections else None) or 1.6
-        ctx["wing_ac"] = x_le + 0.25 * float(rc)
+        # 主翼气动中心供尾翼反解使用（与 worker._wing_ac 同一公式）。
+        # **只认第一片主翼**：多片主翼的模型（倾斜翼的前翼 + 后翼）里，
+        # 后翼会把基准顶掉，尾翼力臂就变成负数、被夹到下限。
+        if ctx.get("wing_ac") is None:
+            rc = (sections[0].get("Root_Chord") if sections else None) or 1.6
+            ctx["wing_ac"] = (x_le - off[0]) * sc + 0.25 * float(rc) * sc
 
 
-def _map_pod(geom, put, note):
+def _map_pod(geom, put, note, sc, off):
     length = _num(geom, "Length", 2.6, group="Design")
     fine = _num(geom, "FineRatio", 0.0, group="Design")
     # FineRatio = 长度 / 半径（实测：L=1.8、D=0.85 时 FineRatio=4.235），
     # 不是长细比 L/D——按 L/FineRatio 算会把直径砍一半。
     diameter = 2.0 * length / fine if fine > 0 else _num(geom, "Diameter", 0.85)
-    put("length", length, "长度")
-    put("max_diameter", diameter, "最大直径")
-    put("x_pos", _num(geom, "X_Location", 3.6), "X 位置")
-    put("y_pos", _num(geom, "Y_Location", 3.2), "Y 位置")
-    put("z_pos", _num(geom, "Z_Location", -0.15), "Z 位置")
+    put("length", length * sc, "长度")
+    put("max_diameter", diameter * sc, "最大直径")
+    put("x_pos", (_num(geom, "X_Location", 3.6) - off[0]) * sc, "X 位置")
+    put("y_pos", (_num(geom, "Y_Location", 3.2) - off[1]) * sc, "Y 位置")
+    put("z_pos", (_num(geom, "Z_Location", -0.15) - off[2]) * sc, "Z 位置")
 
 
-def _map_prop(geom, put, note):
-    put("max_diameter", _num(geom, "Diameter", 1.9), "直径")
-    blades = _num(geom, "NumBlade", 3.0)
-    put("num_blade", int(round(blades)) if blades else 3, "叶片数")
+def _map_prop(geom, put, note, sc, off):
+    put("max_diameter", _num(geom, "Diameter", 1.9) * sc, "直径")
+    blades = int(round(_num(geom, "NumBlade", 3.0))) or 3
+    if blades > 12:
+        # 12 叶是参数表的上限（再多几何面数爆）。源文件 24 叶的风扇按 12 叶建，
+        # 参数表里也存 12——存 24 会让面板显示越界值、而几何是 12，读数就成了假的。
+        note("螺旋桨原为 %d 叶，按 12 叶上限重建" % blades)
+        blades = 12
+    put("num_blade", max(2, blades), "叶片数")
     put("beta34", _num(geom, "Beta34", 25.0), "桨距角")
     put("precone", _num(geom, "Precone", 0.0), "预锥角")
+    # 桨盘朝向：源文件用 Y_Rotation 表达（0=竖直桨盘，90=水平桨盘）。
+    # 不带上这个值，旋翼会被建成"两片竖立的大风扇"（S-97 高度差 200%）。
+    put("disc_tilt", _num(geom, "Y_Rotation", 0.0), "桨盘倾角")
+    # 桨的镜像状态：源文件用 Sym_Planar_Flag 表达（JOBY 三个桨都是 2）。
+    # 与垂尾不同，桨的镜像**确实**会画出左右两片（源翼展 14.20 就是这么来的），
+    # 所以这里如实带上。
+    put("sym", "左右对称" if abs(_num(geom, "Sym_Planar_Flag", 0.0)) >= 1.0
+        else "单侧", "布局")
     put("rotate", _num(geom, "Rotate", 0.0), "安装角")
-    put("x_pos", _num(geom, "X_Location", 3.6), "X 位置")
-    put("y_pos", _num(geom, "Y_Location", 3.2), "Y 位置")
-    put("z_pos", _num(geom, "Z_Location", -0.15), "Z 位置")
+    put("x_pos", (_num(geom, "X_Location", 3.6) - off[0]) * sc, "X 位置")
+    put("y_pos", (_num(geom, "Y_Location", 3.2) - off[1]) * sc, "Y 位置")
+    put("z_pos", (_num(geom, "Z_Location", -0.15) - off[2]) * sc, "Z 位置")
 
 
 def _map_mass(comp, geom, note, where):
@@ -320,33 +505,113 @@ def _map_mass(comp, geom, note, where):
 
 # ---------------------------------------------------------------- 入口
 
-def map_descriptor(info, name=None):
+def map_descriptor(info, name=None, spec=None):
     """中性描述 → (Case, report)。
 
-    report = {"mapped": 落了几件, "dropped": [未识别条目], "notes": [降级说明]}
+    spec（模板声明，可空）:
+        {"unit": "ft",                # 文件单位，默认 m
+         "parts": [{"geom": "Wing", "role": "main_wing", "name": "主翼"}, ...],
+         "skip": ["Inlet", "Canopy"]}
+
+    report = {"mapped": 落了几件, "dropped": [未识别条目],
+              "notes": [降级说明], "skipped": [模板声明跳过的件],
+              "unit": "ft", "scale": 0.3048, "offset": [x, y, z]}
     """
     geoms = list(info.get("geoms") or [])
-    notes, dropped = [], []
+    notes, dropped, skipped = [], [], []
+    spec = spec or {}
+    unit = (spec.get("unit") or "m").lower()
+    sc = float(spec.get("scale") or UNIT_SCALES.get(unit, 1.0))
+    parts = spec.get("parts") or []
+    keep = {}
+    for p in parts:
+        if p.get("geom"):
+            keep[p["geom"]] = p
+
+    # 跳过清单允许两种写法："Inlet" 或 {"geom": "Inlet", "why": "..."}。
+    # 带 why 的会原样进报告，界面上就能写清"为什么这件没进来"。
+    declared_skip = {}
+    for s in spec.get("skip") or []:
+        if isinstance(s, dict):
+            declared_skip[s.get("geom")] = s.get("why") or ""
+        else:
+            declared_skip[str(s)] = ""
 
     def note(text):
         if text not in notes:
             notes.append(text)
 
+    # **同名件必须按出现顺序配对**：倾斜翼模型里八个旋翼全叫
+    # Optimum_Hovering_Rotor_Nb_5，按名字查表会让"旋翼1..8"全落到第一件上，
+    # 其余七件被当"模板未纳入"丢掉。这里给每件预先分配一个声明条目。
+    from collections import defaultdict, deque
+    queues = defaultdict(deque)
+    for i, p in enumerate(parts):
+        queues[p.get("geom")].append((i, p))
+    assigned = {}
+    for idx, g in enumerate(geoms):
+        q = queues.get(g.get("name"))
+        if q:
+            assigned[idx] = q.popleft()
+
     case = Case(name=name or "导入算例")
     ctx = {}
 
-    # 机身先建（其它件的位置都以它为视觉基准），其余按类型顺序
-    def order(g):
-        return ROLE_ORDER.get(_role_of(g, note) or "", 9)
+    # 基准偏移：主机身的位置。机身没有位置参数，只能把整机平移到机头原点。
+    primary = _primary_fuselage(geoms, keep)
+    if primary is None:
+        off = (0.0, 0.0, 0.0)
+    else:
+        off = (_num(primary, "X_Location", 0.0),
+               _num(primary, "Y_Location", 0.0),
+               _num(primary, "Z_Location", 0.0))
+        if abs(off[0]) + abs(off[1]) + abs(off[2]) > 1e-9:
+            note("以主机身「%s」为基准，整机平移到机头原点（原偏移 %s）"
+                 % (primary.get("name") or "?", "%.3f/%.3f/%.3f" % off))
+    if abs(sc - 1.0) > 1e-12:
+        note("按 %s 建模，尺寸已换算为米（×%g）" % (unit, sc))
 
-    mapped = 0
-    for geom in sorted(geoms, key=order):
-        role = _role_of(geom, note)
-        label = geom.get("name") or ("%s#%d" % (geom.get("type"), geom.get("index") or 0))
-        if role is None:
-            dropped.append("%s（%s）" % (label, geom.get("type") or "未知类型"))
+    def order_key(pair):
+        idx, g = pair
+        hit = assigned.get(idx)
+        if hit is not None:
+            return hit[0]
+        if keep:
+            return 1000                  # 模板没纳入的排最后（它们反正会被跳过）
+        return 100 + ROLE_ORDER.get(_role_of(g, note) or "", 9)
+
+    # 引擎会把件按"机身先、翼面后"排；模板则按声明顺序，用户看到的树才符合预期
+    for idx, geom in sorted(list(enumerate(geoms)), key=order_key):
+        gname = geom.get("name") or ""
+        gtype = geom.get("type") or "未知类型"
+        label = gname or ("%s#%d" % (gtype, geom.get("index") or 0))
+        want = assigned.get(idx)
+        want = want[1] if want else None
+
+        if gname in declared_skip and want is None:
+            why = declared_skip[gname]
+            skipped.append("%s（%s）%s" % (label, gtype, "：" + why if why else ""))
             continue
+
+        if keep:
+            if want is None:
+                skipped.append("%s（%s，模板未纳入）" % (label, gtype))
+                continue
+            role = want.get("role")
+            if role not in ROLE_ORDER:
+                dropped.append("%s（%s，角色 %s 不支持）" % (label, gtype, role))
+                continue
+        else:
+            role = _role_of(geom, note)
+            if role is None:
+                dropped.append("%s（%s）" % (label, gtype))
+                continue
+
         comp = case.add_component(role)
+        if want is not None and want.get("name"):
+            comp.name = want["name"]
+        elif gname:
+            comp.name = gname
         # OpenVSP 的 "Shown" 集 ↔ 部件的可见性：文件里被隐藏的件，导进来也保持隐藏，
         # 否则用户会以为"这个件丢了"（或反过来以为它本来是显示的）。
         comp.visible = bool(geom.get("shown", True))
@@ -357,8 +622,8 @@ def map_descriptor(info, name=None):
             **不走 case.set_param**：那条路径带硬联动（改机长搬尾翼、改翼展搬短舱），
             是"用户编辑"的语义。从文件读进来的绝对位置必须原样落地。
             """
-            spec = param_spec(role, key, comp.params)
-            if spec is None:
+            spec_i = param_spec(role, key, comp.params)
+            if spec_i is None:
                 # 该角色没有这个参数（如平尾/垂尾的整体扭转只存在于逐段里）：
                 # 值为 0 时说明本来就是默认状态，不必打扰用户
                 try:
@@ -370,8 +635,8 @@ def map_descriptor(info, name=None):
                         note("%s 的 %s 无法映射（该部件没有对应参数）" % (label, key))
                 return
             if isinstance(value, str):
-                choices = getattr(spec, "choices", None)
-                if choices and value not in choices:
+                choices = getattr(spec_i, "choices", None)
+                if choices and value not in choices and not getattr(spec_i, "free", False):
                     note("%s 的%s「%s」不在支持选项内，按默认值生成"
                          % (label, what or key, value))
                     return
@@ -382,16 +647,53 @@ def map_descriptor(info, name=None):
                 comp.params[key] = v
 
         if role == "fuselage":
-            _map_fuselage(geom, put, note)
+            _map_fuselage(geom, put, note, sc, off)
         elif role in ("main_wing", "htail", "vtail"):
-            _map_wing(geom, role, put, ctx, note, label)
+            _map_wing(geom, role, put, ctx, note, label, sc, off)
         elif role == "pod":
-            _map_pod(geom, put, note)
+            _map_pod(geom, put, note, sc, off)
         elif role == "propeller":
-            _map_prop(geom, put, note)
+            _map_prop(geom, put, note, sc, off)
         _map_mass(comp, geom, note, label)
-        mapped += 1
+
+        # 逐段值必须登记白名单，否则内核按"整体参数"重建，翼尖小翼/后掠静默丢失
+        if role in ("main_wing", "htail", "vtail"):
+            keys = sorted(k for k in comp.params
+                          if k.startswith("sec") and k[3:4].isdigit()
+                          and "_" in k)
+            if keys:
+                comp.params["sec_touched"] = keys
+
+    # 模板声明的「自带相交」：geom 名对 → 部件名对。
+    # 说明为什么要在反解这里做：几何相交是模板的固有属性（机舱盖压在机身
+    # 背脊上、进气道贴机身侧下方），得跟着模板进来；用户自己搭的算例没有
+    # 这个声明，报了就是真问题。
+    pairs = spec.get("intersections") or []
+    if pairs:
+        by_geom, all_names = {}, set()
+        for idx, item in assigned.items():
+            nm = item[1].get("name") if isinstance(item, tuple) else None
+            geom_name = (geoms[idx].get("name") or "") if idx < len(geoms) else ""
+            if not nm:
+                continue
+            all_names.add(nm)
+            if geom_name:
+                by_geom.setdefault(geom_name, []).append(nm)
+
+        def _expand(tag):
+            """声明里可以写部件名（精确）也可以写 geom 名（展开成同名全部件）。"""
+            if tag in all_names:
+                return [tag]
+            return by_geom.get(tag) or []
+
+        for a, b in pairs:
+            for na in _expand(a):
+                for nb in _expand(b):
+                    if na != nb and [na, nb] not in case.known_pairs:
+                        case.known_pairs.append([na, nb])
 
     case._drop_deprecated_params()
-    return case, {"mapped": mapped, "dropped": dropped, "notes": notes,
+    return case, {"mapped": len(case.components), "dropped": dropped,
+                  "notes": notes, "skipped": skipped,
+                  "unit": unit, "scale": sc, "offset": list(off),
                   "geoms": len(geoms)}

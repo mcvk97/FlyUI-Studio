@@ -94,6 +94,9 @@ def main():
 
     # ---------- 1 启动与首屏 ----------
     wait_build(app, win)
+    from tools._fixture import ensure_aircraft
+    ensure_aircraft(win, eng)      # 启动是空白画布，验收要先有一架飞机
+    wait_build(app, win)
     check("窗口启动并完成首次重建", win._last_result is not None,
           f"面数 {win._last_result and win._last_result['stats']['triangles']}")
     shot(win, "m2_01_首屏.png")

@@ -29,11 +29,11 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QDoubleValidator, QCursor
 from PySide6.QtWidgets import (QApplication, QComboBox, QHBoxLayout, QLabel,
-                               QLineEdit, QSizePolicy, QSlider, QToolButton,
-                               QWidget)
+                               QLayout, QLineEdit, QSizePolicy, QSlider,
+                               QToolButton, QWidget)
 
 
 class NoWheelComboBox(QComboBox):
@@ -423,11 +423,18 @@ class SliderField(QWidget):
     sliderReleased = Signal(object)
 
     def __init__(self, lo, hi, value, decimals=2, step=0.1, is_int=False,
-                 unit="", parent=None):
+                 unit="", parent=None, slider_lo=None, slider_hi=None):
         super().__init__(parent)
         self._lo, self._hi = float(lo), float(hi)
         if self._hi <= self._lo:
             self._hi = self._lo + 1.0
+        # 滑块另有"软量程"：数字框管全范围，滑块只管当前值附近的一段。
+        # 机长 1~60 m 那种量级，滑块一像素就是零点几米，调 12.19→12.50
+        # 根本做不到（用户 2026-11-14）。软量程不改变可输入范围。
+        self._s_lo = float(slider_lo) if slider_lo is not None else self._lo
+        self._s_hi = float(slider_hi) if slider_hi is not None else self._hi
+        if self._s_hi - self._s_lo < 1e-9:
+            self._s_lo, self._s_hi = self._lo, self._hi
         self._decimals = 0 if is_int else max(0, int(decimals))
         self._step = float(step) or (1.0 if is_int else 0.1)
         self._is_int = is_int
@@ -484,8 +491,10 @@ class SliderField(QWidget):
         finally:
             self._syncing = False
 
-    def setRange(self, lo, hi):             # noqa: N802
+    def setRange(self, lo, hi, slider_lo=None, slider_hi=None):   # noqa: N802
         self._lo, self._hi = float(lo), float(hi)
+        self._s_lo = float(slider_lo) if slider_lo is not None else self._lo
+        self._s_hi = float(slider_hi) if slider_hi is not None else self._hi
         self.field.setRange(lo, hi)
         self.setValue(self.field.value(), silent=True)
 
@@ -501,11 +510,11 @@ class SliderField(QWidget):
     # ---------- 换算 ----------
 
     def _to_slider(self, v):
-        ratio = (float(v) - self._lo) / (self._hi - self._lo)
+        ratio = (float(v) - self._s_lo) / (self._s_hi - self._s_lo)
         return max(0, min(self.STEPS, int(round(ratio * self.STEPS))))
 
     def _from_slider(self, pos):
-        v = self._lo + (self._hi - self._lo) * (pos / float(self.STEPS))
+        v = self._s_lo + (self._s_hi - self._s_lo) * (pos / float(self.STEPS))
         if self._is_int:
             v = int(round(v))
         else:
@@ -530,3 +539,78 @@ class SliderField(QWidget):
             return
         self._sync_slider()
         self.valueChanged.emit(v)
+
+
+class FlowLayout(QLayout):
+    """按可用宽度自动换行的水平布局。
+
+    为什么需要：截面页签要放 n+2 个（F-16 机身 13 个），而左栏只有 218 px。
+    原来用 QHBoxLayout 硬排一行，后半截被压成省略号「截...4 ...」，
+    用户以为"截面只有 5 个"——实际是排不下（2026-11-14 用户反馈）。
+    这里按宽度换行，窗口拉宽会重新排，高度跟着变。
+
+    计数/取放接口与 QLayout 一致，`count() / itemAt() / takeAt()` 可直接用。
+    """
+
+    def __init__(self, parent=None, margin=0, hspacing=4, vspacing=4):
+        super().__init__(parent)
+        self._items = []
+        self._h = hspacing
+        self._v = vspacing
+        self.setContentsMargins(margin, margin, margin, margin)
+
+    # ---- QLayout 必须实现的部分 ----
+    def addItem(self, item):
+        self._items.append(item)
+
+    def count(self):
+        return len(self._items)
+
+    def itemAt(self, i):
+        return self._items[i] if 0 <= i < len(self._items) else None
+
+    def takeAt(self, i):
+        if 0 <= i < len(self._items):
+            return self._items.pop(i)
+        return None
+
+    def expandingDirections(self):
+        return Qt.Orientations()
+
+    def hasHeightForWidth(self):
+        return True
+
+    def heightForWidth(self, width):
+        return self._layout(QRect(0, 0, width, 0), True)
+
+    def setGeometry(self, rect):
+        super().setGeometry(rect)
+        self._layout(rect, False)
+
+    def sizeHint(self):
+        return self.minimumSize()
+
+    def minimumSize(self):
+        size = QSize()
+        for it in self._items:
+            size = size.expandedTo(it.minimumSize())
+        m = self.contentsMargins()
+        return size + QSize(m.left() + m.right(), m.top() + m.bottom())
+
+    # ---- 排布 ----
+    def _layout(self, rect, test_only):
+        m = self.contentsMargins()
+        area = rect.adjusted(m.left(), m.top(), -m.right(), -m.bottom())
+        x, y, line_h = area.x(), area.y(), 0
+        for it in self._items:
+            hint = it.sizeHint()
+            w, h = hint.width(), hint.height()
+            if x + w > area.right() + 1 and line_h > 0:
+                x = area.x()
+                y += line_h + self._v
+                line_h = 0
+            if not test_only:
+                it.setGeometry(QRect(QPoint(x, y), QSize(w, h)))
+            x += w + self._h
+            line_h = max(line_h, h)
+        return y + line_h - rect.y() + m.bottom()

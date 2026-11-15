@@ -27,8 +27,9 @@ M2 增量：
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, Qt, Signal
-from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton,
+from PySide6.QtCore import QEvent, QRegularExpression, Qt, Signal
+from PySide6.QtGui import QRegularExpressionValidator
+from PySide6.QtWidgets import (QComboBox, QFrame, QHBoxLayout, QLabel, QPushButton,
                                QScrollArea, QSizePolicy, QToolButton,
                                QVBoxLayout, QWidget)
 
@@ -142,6 +143,28 @@ class _Group(QWidget):
             f"QToolButton:hover{{color:{theme.ACCENT_TEXT};}}")
 
 
+def _slider_span(lo, hi, value):
+    """滑块占用的那一段量程（软量程）。
+
+    为什么要分两套：`SliderField` 把量程线性映射到 1000 格，而滑块在界面上
+    只有一百来像素。机长 1~60 m 这种量程，一像素就是 0.4 m——用户想微调
+    0.1 m 完全做不到。这里只把**当前值附近**的一段交给滑块，数字框仍是全量程。
+    """
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        v = (float(lo) + float(hi)) / 2.0
+    lo, hi = float(lo), float(hi)
+    if hi - lo < 1e-9:
+        return lo, hi
+    # 三段取大：当前值的 ±30%（大参数才有意义）、全量程的 10%（小参数兜底）、
+    # 再留 8 个步进的余量。最后夹到半量程，别超过硬范围。
+    rng = hi - lo
+    half = max(abs(v) * 0.3, rng * 0.10, 8 * 0.1)
+    half = min(half, rng / 2.0)
+    return max(lo, v - half), min(hi, v + half)
+
+
 class ParamPanel(QWidget):
     paramChanged = Signal(str, str, object)      # comp_id, key, value
     sectionCommand = Signal(str, str, object)    # action, cid, payload
@@ -179,7 +202,15 @@ class ParamPanel(QWidget):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
+        # **禁止横向滚动**（用户 2026-11-14）：右栏只有 ~270 px，一旦出现横向滚动条，
+        # 用户会以为要左右拖着看参数，而不是把栏拖宽。内容一律按宽度自适应、
+        # 超长文字用省略号（ElidedLabel），宁可行高变化也不横向滑动。
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         self.host = QWidget()
+        # Ignored：让宿主永远接受"比 sizeHint 更窄"的宽度，否则某个子控件
+        # 的最小宽度会把整页顶宽，横向滚动条就又会冒出来
+        self.host.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.host_lay = QVBoxLayout(self.host)
         self.host_lay.setContentsMargins(0, 2, 4, 2)
         self.host_lay.setSpacing(10)
@@ -293,8 +324,8 @@ class ParamPanel(QWidget):
         prio = {"位置": 0, "总体参数": 1}
         order.sort(key=lambda g: prio.get(g, 2))
         key_first = {"main_wing": ("span", "root_chord", "sweep", "x_pos"),
-                     "htail": ("span", "arm", "incidence"),
-                     "vtail": ("height", "arm"),
+                     "htail": ("span", "x_pos", "incidence"),
+                     "vtail": ("height", "x_pos"),
                      "fuselage": ("length",),
                      "pod": ("length", "max_diameter", "y_pos")}.get(comp["role"], ())
 
@@ -431,9 +462,32 @@ class ParamPanel(QWidget):
             ed = NoWheelComboBox()
             ed.addItems(spec.get("choices") or [])
             cur = value if value in (spec.get("choices") or []) else spec["default"]
-            ed.setCurrentText(str(cur))
+            if spec.get("free"):
+                # 自由项（翼型）：预设之外还要能手输 NACA 四位。
+                # 提交时机要小心：每敲一个字符都提交会把 "N"、"NA" 这类半成品
+                # 送进代理层，报一串错。所以只在**凑满四位数字**时提交一次，
+                # 再加上失焦与选中项两种兜底。
+                ed.setEditable(True)
+                ed.setInsertPolicy(QComboBox.NoInsert)
+                ed.setValidator(QRegularExpressionValidator(
+                    QRegularExpression(r"(?:NACA\s*)?\d{0,4}",
+                                       QRegularExpression.CaseInsensitiveOption), ed))
+                full = QRegularExpression(r"^\s*(?:NACA\s*)?\d{4}\s*$",
+                                          QRegularExpression.CaseInsensitiveOption)
+                # 现有值不在预设里（模板带进来的 0018 之类）也要显示出来
+                if value:
+                    ed.setCurrentText(str(value))
+                ed.currentTextChanged.connect(
+                    lambda v, k=key, re=full: self._on_edit(k, v)
+                    if re.match(v).hasMatch() else None)
+                ed.activated.connect(lambda _i, k=key, w=ed: self._on_edit(
+                    k, w.currentText()))
+                ed.lineEdit().editingFinished.connect(
+                    lambda k=key, w=ed: self._on_edit(k, w.currentText()))
+            else:
+                ed.setCurrentText(str(cur))
+                ed.currentTextChanged.connect(lambda v, k=key: self._on_edit(k, v))
             ed.setToolTip(f"{desc}\n{impact}".strip())
-            ed.currentTextChanged.connect(lambda v, k=key: self._on_edit(k, v))
             ed.installEventFilter(self)
             ed.setProperty("flyui_impact", impact or desc)
             row.set_control(ed)
@@ -441,10 +495,18 @@ class ParamPanel(QWidget):
             is_int = isinstance(spec["default"], int) and float(hi).is_integer()
             decimals = 0 if is_int else (2 if hi - lo < 5 else 1)
             step = 1 if is_int else (0.05 if hi - lo < 5 else 0.1)
-            ed = SliderField(lo, hi, value if value is not None else spec["default"],
-                             decimals=decimals, step=step, is_int=is_int, unit=unit)
+            cur = value if value is not None else spec["default"]
+            # 滑块用"软量程"、数字框用全量程：机长 1~60 m 的滑块一像素就是
+            # 零点几米，想从 12.19 调到 12.50 根本做不到（用户 2026-11-14）。
+            # 软量程按当前值取 ±40%，且不小于全量程的 5%（小参数不抖）。
+            s_lo, s_hi = _slider_span(lo, hi, cur)
+            ed = SliderField(lo, hi, cur,
+                             decimals=decimals, step=step, is_int=is_int,
+                             unit=unit, slider_lo=s_lo, slider_hi=s_hi)
             ed.setToolTip(
-                f"{desc}\n范围：{lo} ~ {hi}{(' ' + unit) if unit else ''}\n{impact}")
+                f"{desc}\n可输入范围：{lo} ~ {hi}{(' ' + unit) if unit else ''}"
+                f"\n滑块量程：{s_lo:g} ~ {s_hi:g}（只覆盖常用段，精确值直接输入）"
+                f"\n{impact}")
             ed.valueChanged.connect(lambda v, k=key: self._on_edit(k, v))
             ed.sliderReleased.connect(
                 lambda v, k=key: self._on_edit(k, v))
@@ -548,6 +610,15 @@ class ParamPanel(QWidget):
             ed.setCurrentText(str(v))
 
     # ---------- 增量同步（不重建控件） ----------
+
+    def show_empty(self, title, hint):
+        """空状态（空白画布 / 没选中部件）：只给一句"下一步去哪"，不画参数行。"""
+        self._comp = None
+        self._sig = None
+        self._clear()
+        self.title.setText(title)
+        self.hint.setText(hint)
+        self.impact.setText("")
 
     def sync_component(self, comp, marks=None):
         """同一个部件的权威状态变了：**只更新数值与提示，不重建控件**。

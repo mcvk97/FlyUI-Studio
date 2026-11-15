@@ -384,7 +384,9 @@ def main(argv=None):
 
     ref = {"wing_ac": W._wing_ac(dict(comps["main_wing"].params))}
     wing = check_wing(vsp, W, rep, tmp, "main_wing", "主翼", dict(comps["main_wing"].params), tol, ref)
-    # 非零 Y 位置：必须整体平移（位置三件套里原先缺的一项）
+    # 主翼的 Y 位置**不是参数**（2026-11-14 用户确认）：
+    # 左右两片由镜像生成，平移 Y 只会裂成两半。这里反过来验：
+    # 老算例里残留的 y_pos 必须被内核忽略，几何仍是完整的左右对称翼。
     q_y = dict(comps["main_wing"].params)
     q_y["y_pos"] = 2.0
     vsp.ClearVSPModel()
@@ -392,15 +394,13 @@ def main(argv=None):
     vsp.Update()
     W.purge(vsp)
     by = stl_bounds(vsp, os.path.join(tmp, "wing_y2.stl"))
-    # Y≠0 时自动关镜像 → 单侧翼整体平移。判据：y 下界从 0 走到 2，
-    # 且翼面自身的展向宽度不变（不裂开、不缩放）。
-    half_span = float(q_y["span"]) / 2.0 * 0.999
-    ok_y = abs(by["y"][0] - 2.0) < 0.05 and abs((by["y"][1] - by["y"][0]) - half_span) < 0.1
-    rep.rows.append({"part": "主翼", "param": "Y 位置 = 2.0（单侧翼整体平移）",
+    span = float(q_y["span"])
+    ok_y = abs(by["y"][0] + by["y"][1]) < 0.05 and abs((by["y"][1] - by["y"][0]) - span) < 0.15
+    rep.rows.append({"part": "主翼", "param": "Y 位置非参数（残留 y_pos 应被忽略）",
                      "given": 2.0, "measured": round(by["y"][0], 4), "unit": "m",
                      "deviation": None, "ok": ok_y,
-                     "note": "y 范围 %.2f~%.2f（半展 %.2f，未裂开、未缩放）"
-                             % (by["y"][0], by["y"][1], half_span)})
+                     "note": "y 范围 %.2f~%.2f（应左右对称、总宽≈翼展 %.2f）"
+                             % (by["y"][0], by["y"][1], span)})
     htail = check_wing(vsp, W, rep, tmp, "htail", "平尾", dict(comps["htail"].params), tol, ref)
     vtail = check_wing(vsp, W, rep, tmp, "vtail", "垂尾", dict(comps["vtail"].params), tol, ref)
     pod = check_pod(vsp, W, rep, tmp, dict(comps["pod"].params), tol)

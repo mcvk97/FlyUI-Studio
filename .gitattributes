@@ -1,0 +1,5 @@
+
+# vsp3 是 OpenVSP 的 XML 工程文件：**不要做换行转换**（-text），
+# 否则 checkout 出来变成 CRLF，读回的原模型文件字节与哈希都对不上。
+*.vsp3 -text
+*.png binary

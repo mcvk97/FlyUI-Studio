@@ -1,0 +1,61 @@
+{
+  "id": "f16",
+  "name": "F-16 战斗机",
+  "file": "f16.vsp3",
+  "unit": "ft",
+  "category": "固定翼 · 战斗机",
+  "summary": "单发单垂尾战斗机，机身 11 段站位、机翼单段大后掠。原始模型是 OpenVSP 官方展示模型（作者自述为粗模）。",
+  "parts": [
+    {
+      "geom": "Fuselage",
+      "role": "fuselage",
+      "name": "机身"
+    },
+    {
+      "geom": "Inlet",
+      "role": "fuselage",
+      "name": "进气道"
+    },
+    {
+      "geom": "Canopy",
+      "role": "fuselage",
+      "name": "座舱盖"
+    },
+    {
+      "geom": "Wing",
+      "role": "main_wing",
+      "name": "主翼"
+    },
+    {
+      "geom": "HorizontalTail",
+      "role": "htail",
+      "name": "平尾"
+    },
+    {
+      "geom": "VerticalTail",
+      "role": "vtail",
+      "name": "垂尾"
+    }
+  ],
+  "skip": [],
+  "notes": "文件按英尺建模，已换算为米。机身 11 个中间截面是 OpenVSP 的「通用机身」型（上下左右四条独立曲线），已按该类型还原（含四组曲线的 16 个参数）。进气道与座舱盖也已载入。",
+  "envelope": {
+    "length": 12.6058,
+    "span": 8.4029,
+    "height": 3.959
+  },
+  "intersections": [
+    [
+      "机身",
+      "进气道"
+    ],
+    [
+      "机身",
+      "座舱盖"
+    ],
+    [
+      "进气道",
+      "座舱盖"
+    ]
+  ]
+}

@@ -121,6 +121,9 @@ def main():
     win.show()
     pump(app, 1.5)
     wait_build(app, win)
+    from tools._fixture import ensure_aircraft
+    ensure_aircraft(win, eng)      # 启动是空白画布，验收要先有一架飞机
+    wait_build(app, win)
 
     # 选中机身
     st = win.call_state() or {"components": []}

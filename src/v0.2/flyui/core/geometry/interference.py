@@ -250,9 +250,10 @@ def _tail_end(case, wing, tail):
     「主翼气动中心 + 力臂 − ¼ 根弦」反推前缘，再加根弦得到后缘。
     机翼气动中心按 ¼ 弦长近似，与 worker.py 的内核算法保持同一口径。
     """
-    wing_ac = wing.params.get("x_pos", 0.0) + 0.25 * wing.params.get("root_chord", 0.0)
-    ac = wing_ac + tail.params.get("arm", 0.0)
-    return ac + 0.75 * tail.params.get("root_chord", 0.0)
+    # 2026-11-14 起尾翼有绝对 X（x_pos = 前缘），力臂口径已废弃；
+    # 老算例残留的 arm 由模型层在打开时换算成 x_pos，这里不再兜底。
+    x_le = float(tail.params.get("x_pos", 0.0) or 0.0)
+    return x_le + float(tail.params.get("root_chord", 0.0) or 0.0)
 
 
 def check_param_sanity(case):
@@ -280,9 +281,9 @@ def check_param_sanity(case):
                 issues.append({
                     "kind": "param", "severity": "warn", "code": "X_TAIL_BEYOND",
                     "ids": [tail.id], "names": [tail.name],
-                    "text": f"{tail.name}后缘伸出机尾 {end - length:.2f} m（力臂偏大）",
+                    "text": f"{tail.name}后缘伸出机尾 {end - length:.2f} m（X 位置偏后）",
                     "detail": {"tail_end": round(end, 3), "length": length},
-                    "fix": "减小力臂长度，或加长机身",
+                    "fix": "把尾翼 X 位置往前移，或加长机身",
                 })
 
     if wing:

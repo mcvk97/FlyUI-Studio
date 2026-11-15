@@ -1,0 +1,80 @@
+{
+  "id": "joby_s4",
+  "name": "JOBY S4 eVTOL",
+  "file": "joby_s4.vsp3",
+  "unit": "ft",
+  "category": "eVTOL · 倾转旋翼",
+  "summary": "四座倾转旋翼 eVTOL，两段主翼 + V 尾，三个涵道螺旋桨。",
+  "parts": [
+    {
+      "geom": "FuselageGeom",
+      "role": "fuselage",
+      "name": "机身"
+    },
+    {
+      "geom": "WingGeom",
+      "role": "main_wing",
+      "name": "主翼"
+    },
+    {
+      "geom": "V-tail",
+      "role": "htail",
+      "name": "V 尾"
+    },
+    {
+      "geom": "Prop1",
+      "role": "propeller",
+      "name": "螺旋桨（机头）"
+    },
+    {
+      "geom": "Prop2-wingtip",
+      "role": "propeller",
+      "name": "螺旋桨（翼尖）"
+    },
+    {
+      "geom": "Prop3-tail",
+      "role": "propeller",
+      "name": "螺旋桨（尾）"
+    }
+  ],
+  "skip": [
+    {
+      "geom": "engine1",
+      "why": "电机组件（Stack 叠层件），现有部件类型不支持"
+    },
+    {
+      "geom": "engine-wingtip",
+      "why": "电机组件（Stack 叠层件），现有部件类型不支持"
+    },
+    {
+      "geom": "engine-tail",
+      "why": "电机组件（Stack 叠层件），现有部件类型不支持"
+    }
+  ],
+  "notes": "文件按英尺建模，已换算为米。V 尾上反 34.6° 超出平尾上反范围（-10~10°），按平尾近似——高度方向会略低。翼尖电机舱（Stack）未开发被跳过，所以翼展比原模型小约 1.6 m。",
+  "envelope": {
+    "length": 7.1717,
+    "span": 14.2047,
+    "height": 3.7717
+  },
+  "tolerance": {
+    "envelope": 0.03,
+    "why": "跳过的三个 Stack 电机舱位于翼尖，机身长度方向差 1.7%",
+    "volume": 0.08,
+    "volume_why": "逐件体积：主翼 6.0%、V 尾 6.7% —— 源用自定义翼型文件，NACA 近似 + 多段离散；V 尾上反 34.6° 超出平尾范围按 10° 近似。"
+  },
+  "intersections": [
+    [
+      "机身",
+      "螺旋桨（机头）"
+    ],
+    [
+      "机身",
+      "螺旋桨（翼尖）"
+    ],
+    [
+      "机身",
+      "螺旋桨（尾）"
+    ]
+  ]
+}

@@ -52,6 +52,9 @@ def main():
     win.move(10, 10)
     win.show()
     pump(app, 2.5)
+    from tools._fixture import ensure_aircraft
+    ensure_aircraft(win, eng)      # 启动是空白画布，验收要先有一架飞机
+    pump(app, 1.6)
 
     for key, _icon, label, _tip in FUNCTIONS:
         win._on_function(key)

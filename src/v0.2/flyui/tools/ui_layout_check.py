@@ -69,6 +69,9 @@ def main():
     win.resize(1500, 950)
     win.show()
     pump(app, 2.0)
+    from tools._fixture import ensure_aircraft
+    ensure_aircraft(win, eng)      # 启动是空白画布，验收要先有一架飞机
+    pump(app, 1.6)
 
     # ---------- 1) 四栏顺序 ----------
     print("\n[1] 四栏顺序")
@@ -135,11 +138,12 @@ def main():
     check("参数页 = 参数面板", isinstance(win.pages["params"], ParamPanel))
     check("报告页 = 数据面板", isinstance(win.pages["report"], DataPanel))
     lib = win.pages["model"]
-    # 2026-11-11：模型页从占位页换成模型库（外部 vsp3 素材库）
-    check("模型页 = 模型库（表格 + 建算例入口）",
-          isinstance(lib, LibraryPanel) and lib.table.columnCount() == 3
-          and lib.btn_new.text().startswith("用此模型"),
-          type(lib).__name__)
+    # 2026-11-14：模型库改为"机型列表 + 左图右文卡片 + 载入模型"
+    check("模型页 = 模型库（列表 + 缩略图卡片 + 载入入口）",
+          isinstance(lib, LibraryPanel) and lib.lst.count() >= 5
+          and lib.btn_load.text().startswith("载入模型")
+          and lib.btn_add.text().startswith("+ 新增模型"),
+          "%s / %d 行" % (type(lib).__name__, lib.lst.count()))
     exp = win.pages["export"]
     # 2026-11-11：导出页从占位页换成导出面板（vsp3 / STL / 三视图 / 参数表）
     check("导出页 = 导出面板（含四个导出入口）",

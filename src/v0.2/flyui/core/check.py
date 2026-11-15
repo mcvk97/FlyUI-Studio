@@ -138,6 +138,20 @@ def run_check(case, pairs, *, level="full", rules=None, overrides=None,
         interference.get("pairs"), case))
     rule_rows = evaluate(rules or [], facts, overrides)
     issues = list(interference.get("issues") or [])
+    # 模板自带的相交降级成提示（2026-11-15）：机身↔座舱盖、机身↔进气道这些
+    # 在原模型里就是插在一起的独立几何，不是用户改出来的问题。不降级的话
+    # 载入 F-16 一打开就三处红点，用户会以为模型坏了。
+    known = getattr(case, "known_pairs", None) or []
+    if known:
+        for it in issues:
+            if it.get("kind") != "interference" or it.get("severity") == "info":
+                continue
+            names = it.get("names") or []
+            if len(names) == 2 and case.is_known_pair(names[0], names[1]):
+                it["severity"] = "info"
+                it["known"] = True
+                it["text"] = "（模板自带相交）" + str(it.get("text") or "")
+                it["fix"] = "这两件在原模型里就是相交的；改安装位置会破坏原外形"
 
     assumptions = list(mass.get("assumptions") or [])
     pods = {c.id for c in case.components if c.role == "pod"}
@@ -157,7 +171,15 @@ def run_check(case, pairs, *, level="full", rules=None, overrides=None,
 
     counts = {"error": 0, "warning": 0, "info": 0}
     for it in issues:
-        counts["warning" if it["severity"] == "warn" else "error"] += 1
+        # 以前只认 warn/其它（info 会被算成 error）——降级成 info 的"模板自带相交"
+        # 会继续计入阻断级，等于没降（2026-11-15 修）。
+        sev = it.get("severity")
+        if sev == "warn":
+            counts["warning"] += 1
+        elif sev == "info":
+            counts["info"] += 1
+        else:
+            counts["error"] += 1
     for r in rule_rows:
         if r["status"] == "violate":
             counts[r["level"]] += 1

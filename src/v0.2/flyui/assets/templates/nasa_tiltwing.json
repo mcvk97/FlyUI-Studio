@@ -1,0 +1,220 @@
+{
+  "id": "nasa_tiltwing",
+  "name": "NASA 六座倾转机翼 UAM",
+  "file": "nasa_tiltwing.vsp3",
+  "unit": "ft",
+  "category": "eVTOL · 倾转机翼",
+  "summary": "NASA 六座倾转机翼参考机，三段主翼 + 后翼 + 垂尾，八个倾转旋翼。",
+  "parts": [
+    {
+      "geom": "Fuselage",
+      "role": "fuselage",
+      "name": "机身"
+    },
+    {
+      "geom": "Wing_1",
+      "role": "main_wing",
+      "name": "主翼"
+    },
+    {
+      "geom": "Wing_2",
+      "role": "main_wing",
+      "name": "后翼"
+    },
+    {
+      "geom": "Tail_1",
+      "role": "vtail",
+      "name": "垂尾"
+    },
+    {
+      "geom": "Optimum_Hovering_Rotor_Nb_5",
+      "role": "propeller",
+      "name": "旋翼1"
+    },
+    {
+      "geom": "Optimum_Hovering_Rotor_Nb_5",
+      "role": "propeller",
+      "name": "旋翼2"
+    },
+    {
+      "geom": "Optimum_Hovering_Rotor_Nb_5",
+      "role": "propeller",
+      "name": "旋翼3"
+    },
+    {
+      "geom": "Optimum_Hovering_Rotor_Nb_5",
+      "role": "propeller",
+      "name": "旋翼4"
+    },
+    {
+      "geom": "Optimum_Hovering_Rotor_Nb_5",
+      "role": "propeller",
+      "name": "旋翼5"
+    },
+    {
+      "geom": "Optimum_Hovering_Rotor_Nb_5",
+      "role": "propeller",
+      "name": "旋翼6"
+    },
+    {
+      "geom": "Optimum_Hovering_Rotor_Nb_5",
+      "role": "propeller",
+      "name": "旋翼7"
+    },
+    {
+      "geom": "Optimum_Hovering_Rotor_Nb_5",
+      "role": "propeller",
+      "name": "旋翼8"
+    }
+  ],
+  "skip": [
+    {
+      "geom": "Motor_1",
+      "why": "电机整流罩：机身类附属件，现有机身无法定位"
+    },
+    {
+      "geom": "Motor_2",
+      "why": "电机整流罩：机身类附属件，现有机身无法定位"
+    },
+    {
+      "geom": "Motor_3",
+      "why": "电机整流罩：机身类附属件，现有机身无法定位"
+    },
+    {
+      "geom": "Motor_4",
+      "why": "电机整流罩：机身类附属件，现有机身无法定位"
+    },
+    {
+      "geom": "Motor_5",
+      "why": "电机整流罩：机身类附属件，现有机身无法定位"
+    },
+    {
+      "geom": "Motor_6",
+      "why": "电机整流罩：机身类附属件，现有机身无法定位"
+    },
+    {
+      "geom": "Motor_7",
+      "why": "电机整流罩：机身类附属件，现有机身无法定位"
+    },
+    {
+      "geom": "Motor_8",
+      "why": "电机整流罩：机身类附属件，现有机身无法定位"
+    },
+    {
+      "geom": "Rotor_1_support",
+      "why": "旋翼支撑段：机身类附属件，现有机身无法定位"
+    },
+    {
+      "geom": "Rotor_2_support",
+      "why": "旋翼支撑段：机身类附属件，现有机身无法定位"
+    },
+    {
+      "geom": "Rotor_3_support",
+      "why": "旋翼支撑段：机身类附属件，现有机身无法定位"
+    },
+    {
+      "geom": "Rotor_4_support",
+      "why": "旋翼支撑段：机身类附属件，现有机身无法定位"
+    },
+    {
+      "geom": "Rotor_5_support",
+      "why": "旋翼支撑段：机身类附属件，现有机身无法定位"
+    },
+    {
+      "geom": "Rotor_6_support",
+      "why": "旋翼支撑段：机身类附属件，现有机身无法定位"
+    },
+    {
+      "geom": "Rotor_7_support",
+      "why": "旋翼支撑段：机身类附属件，现有机身无法定位"
+    },
+    {
+      "geom": "Rotor_8_support",
+      "why": "旋翼支撑段：机身类附属件，现有机身无法定位"
+    },
+    {
+      "geom": "Rotor_7_hub_rot",
+      "why": "旋翼毂：机身类附属件，现有机身无法定位"
+    },
+    {
+      "geom": "Rotor_8_hub_rot",
+      "why": "旋翼毂：机身类附属件，现有机身无法定位"
+    },
+    {
+      "geom": "FuelTank_1",
+      "why": "油箱：机身类附属件，现有机身无法定位"
+    },
+    {
+      "geom": "FuelTank_2_full",
+      "why": "油箱：机身类附属件，现有机身无法定位"
+    },
+    {
+      "geom": "EngineGroup_9_PWPT61200hp",
+      "why": "发动机舱：机身类附属件，现有机身无法定位"
+    },
+    {
+      "geom": "LandingGear_015.NoseStrutFairing",
+      "why": "前起落架整流罩：翼面类整流件，不参与承力外形"
+    },
+    {
+      "geom": "LandingGear_070.MainGearFairing",
+      "why": "主起落架整流罩：翼面类整流件，不参与承力外形"
+    },
+    {
+      "geom": "LandingGear_005.fronttire",
+      "why": "前轮：短舱类附属件"
+    },
+    {
+      "geom": "LandingGear_010.maintires",
+      "why": "主轮：短舱类附属件"
+    }
+  ],
+  "notes": "文件按英尺建模，已换算为米。该模型含大量仿真用附属件（电机、油箱、座椅、乘员、参考点），只保留承力外形与八个倾转旋翼，其余全部跳过。",
+  "envelope": {
+    "length": 8.5479,
+    "span": 15.3562,
+    "height": 4.5099
+  },
+  "tolerance": {
+    "volume": 0.1,
+    "volume_why": "逐件体积：垂尾 8.7% —— 源用自定义翼型文件；其余 11 件都在 5% 内。"
+  },
+  "intersections": [
+    [
+      "主翼",
+      "旋翼1"
+    ],
+    [
+      "主翼",
+      "旋翼2"
+    ],
+    [
+      "主翼",
+      "旋翼3"
+    ],
+    [
+      "主翼",
+      "旋翼4"
+    ],
+    [
+      "主翼",
+      "旋翼5"
+    ],
+    [
+      "主翼",
+      "旋翼6"
+    ],
+    [
+      "主翼",
+      "旋翼7"
+    ],
+    [
+      "主翼",
+      "旋翼8"
+    ],
+    [
+      "后翼",
+      "垂尾"
+    ]
+  ]
+}

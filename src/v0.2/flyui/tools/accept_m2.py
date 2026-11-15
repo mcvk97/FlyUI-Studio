@@ -123,7 +123,9 @@ def run_all():
     k = 10.0 / 8.5
     linked = {
         "wing_x": (before["main_wing"]["x_pos"], after["main_wing"]["x_pos"], 3.3 * k),
-        "htail_arm": (before["htail"]["arm"], after["htail"]["arm"], 4.2 * k),
+        # 2026-11-14：尾翼纵向定位由「力臂」改为绝对 x_pos，联动仍按比例
+        "htail_x": (before["htail"]["x_pos"], after["htail"]["x_pos"],
+                    before["htail"]["x_pos"] * k),
         "pod_x": (before["pod"]["x_pos"], after["pod"]["x_pos"], 3.0 * k),
     }
     link_ok = all(abs(hi - want) < 0.01 for _lo, hi, want in linked.values())

@@ -1,0 +1,73 @@
+{
+  "id": "b737",
+  "name": "波音 737-800",
+  "file": "b737.vsp3",
+  "unit": "ft",
+  "category": "固定翼 · 客机",
+  "summary": "双发窄体客机，机身 4 段站位、主翼 3 段（含翼尖小翼）、翼吊风扇。",
+  "parts": [
+    {
+      "geom": "Fuselage",
+      "role": "fuselage",
+      "name": "机身"
+    },
+    {
+      "geom": "EnginePylon",
+      "role": "fuselage",
+      "name": "发动机吊挂"
+    },
+    {
+      "geom": "Wing",
+      "role": "main_wing",
+      "name": "主翼"
+    },
+    {
+      "geom": "Vert",
+      "role": "htail",
+      "name": "平尾"
+    },
+    {
+      "geom": "Horz",
+      "role": "vtail",
+      "name": "垂尾"
+    },
+    {
+      "geom": "RightFan",
+      "role": "propeller",
+      "name": "风扇（右）"
+    },
+    {
+      "geom": "LeftFan",
+      "role": "propeller",
+      "name": "风扇（左）"
+    }
+  ],
+  "skip": [
+    {
+      "geom": "Duct",
+      "why": "发动机短舱外形：自定义放样件（Custom），现有部件类型不支持"
+    }
+  ],
+  "notes": "文件按英尺建模，已换算为米。原文件里 Vert 实际是平尾（展长 14.6 m）、Horz 是垂尾（绕 X 转 90°），已按几何姿态纠正。发动机吊挂已载入；短舱（Duct）是自定义放样件，暂不支持。风扇按 12 叶上限处理（原 24 叶）。",
+  "envelope": {
+    "length": 39.422,
+    "span": 35.337,
+    "height": 12.4716
+  },
+  "tolerance": {
+    "envelope": 0.05,
+    "why": "跳过的 Duct（发动机短舱外形，Custom 放样件）比风扇桨盘低 0.39 m，整机高度差全在这一段；其余两个方向 0.06%/0.0%",
+    "volume": 0.18,
+    "volume_why": "逐件体积：平尾 15.6%、吊挂 13.4%、主翼 10.0% —— 源模型这三件用**自定义翼型文件**（XSec shape 7）与圆角矩形细部，FlyUI 只能按 NACA 四位 + 主控参数近似；机翼还带 3 段（含翼尖小翼）。包络只差 3.3%（缺 Duct 短舱下沿 0.39 m）。"
+  },
+  "intersections": [
+    [
+      "主翼",
+      "风扇（右）"
+    ],
+    [
+      "主翼",
+      "风扇（左）"
+    ]
+  ]
+}

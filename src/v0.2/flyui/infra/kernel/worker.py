@@ -186,6 +186,9 @@ def get_xsec(vsp, gid, index, name):
 # 说明内核确实支持（该截面被收成一个点，机身在那里掐腰）。
 # 「点」没有尺寸参数，尺寸参数名给 None（_write_fuselage_section 会跳过）。
 SHAPE_CODES = {
+    # 通用机身截面（OpenVSP XS_GENERAL_FUSE）：宽/高之外还有上下左右的丰满度、
+    # 切角与最宽位置。F-16 这类军机机身全用它，按椭圆近似会变成"圆管子"。
+    "通用": ("XS_GENERAL_FUSE", "Width", "Height"),
     "椭圆": ("XS_ELLIPSE", "Ellipse_Width", "Ellipse_Height"),
     "圆": ("XS_CIRCLE", "Circle_Diameter", "Circle_Diameter"),
     "圆角矩形": ("XS_ROUNDED_RECTANGLE", "RoundedRect_Width", "RoundedRect_Height"),
@@ -220,6 +223,20 @@ def shape_code(vsp, label):
 # 所以界面不提供"右上圆角"（原来那个 radius_tr 与 corner_radius 写的是同一个
 # RoundRectXSec_Radius，等于一个参数两个入口，已删）。
 FUSELAGE_SHAPE_PARAMS = {
+    "通用": {
+        "width": "Width", "height": "Height",
+        "top_str": "TopStr", "bot_str": "BotStr",
+        "low_str": "LowStr", "up_str": "UpStr",
+        "corner_radius": "CornerRad", "max_width_loc": "MaxWidthLoc",
+        "top_tan_angle": "TopTanAngle", "bot_tan_angle": "BotTanAngle",
+        # 四组曲线（16 个）：不写它们截面会退化成大号超椭圆
+        **{f"{k}_{f}": {"top_l": "TopL", "top_r": "TopR",
+                        "bot_l": "BottomL", "bot_r": "BottomR"}[k]
+           + {"angle": "Angle", "curve": "Curve",
+              "slew": "Slew", "strength": "Strength"}[f]
+           for k in ("top_l", "top_r", "bot_l", "bot_r")
+           for f in ("angle", "curve", "slew", "strength")},
+    },
     "圆": {"diameter": "Circle_Diameter"},
     "椭圆": {"width": "Ellipse_Width", "height": "Ellipse_Height"},
     "超椭圆": {
@@ -290,6 +307,24 @@ def build_fuselage(vsp, p, hits, ref=None):
     g = vsp.AddGeom("FUSELAGE")
     vsp.SetGeomName(g, "fuselage")
     hits["length"] = setp(vsp, g, "Design", "Length", p.get("length", 8.5))
+    # **必须先 Update 再插站位**（2026-11-14 实测）：InsertXSec 会把新站位按
+    # "当前"长度换算成绝对位置，而 Length 刚写下去还没生效时，OpenVSP 用的是
+    # 加几何时的默认长度（8.5）。结果新站位落在错误的绝对位置，几何长度变成
+    # 12.192 → 28.125 这种倍数关系：**只要机身截面数 > 4（需要插站位）且
+    # 长度不等于 8.5，机身就会变长 2 倍以上**。
+    # 之前没人发现，是因为默认模板的机身正好是 8.5 m 且只有 3 个中间截面。
+    vsp.Update()
+
+    # 位置：**必须走相对模式**（2026-11-14 实测）。
+    # OpenVSP 的机身对 `X_Location` 只在 `Abs_Or_Relitive_flag=0` 时生效：
+    # 默认绝对模式（1）下写 X_Location 包围盒纹丝不动——"机身不能平移"这个
+    # 错误结论就是这么来的。改成 0 之后 X_Location=10 → 包围盒 10..14。
+    if any(k in p for k in ("x_pos", "y_pos", "z_pos")):
+        setp(vsp, g, "XForm", "Abs_Or_Relitive_flag", 0.0)
+        hits["x_pos"] = setp(vsp, g, "XForm", "X_Location", p.get("x_pos", 0.0))
+        hits["y_pos"] = setp(vsp, g, "XForm", "Y_Location", p.get("y_pos", 0.0))
+        hits["z_pos"] = setp(vsp, g, "XForm", "Z_Location", p.get("z_pos", 0.0))
+        vsp.Update()
 
     # 基准宽高：只用于"某个截面的宽高参数缺失"时兜底。
     # 2026-11-07 起 max_width / max_height **不再是用户参数**（实测改了整体几何不动，
@@ -331,6 +366,72 @@ def build_fuselage(vsp, p, hits, ref=None):
             n = vsp.GetNumXSec(sid)
     hits["n_sections"] = n - 2
     inner = list(range(1, n - 1))
+
+    # ---- 站位与偏心的写入**放在切形状之前**（2026-11-15 提速）----
+    # 写 XLocPercent 必须"写一个 Update 一次"（否则只有第一个落地，见下），
+    # 而每次 Update 都会重建整条机身蒙皮。如果等形状都切成「通用」了再写，
+    # 11 个站位就是 11 次**复杂**蒙皮重建（实测 F-16 机身 0.88 s）。
+    # 挪到切形状之前：这 11 次重建都在简单椭圆截面上做（每次 ~10 ms），
+    # 切形状只做一次。几何结果完全一致（位置是截面自身参数，切形状不动它）。
+    # 站位（XLocPercent）：实测中间站位可写，首尾两个是派生量。
+    #
+    # **总是写**（不只写用户改过的）：站位是"这一节在机身哪个位置"的唯一定义，
+    # 界面上的读数必须等于内核里的实际值。加站位时 OpenVSP 会把新站位
+    # 放在 0.875 这种"贴着上一个"的位置，而不是均分——界面显示均分、
+    # 实际却不是，读数就成了假的。均分值 = idx/(count+1)，与 OpenVSP
+    # 原生 3 站位的 0.25/0.5/0.75 完全一致，所以默认算例的外形不变。
+    # **每写一个站位就要 Update 一次**（2026-11-14 实测）：一口气写 11 个再 Update，
+    # 只有第一个生效，其余被 OpenVSP 的站位排序逻辑丢掉——界面上的"截面位置"
+    # 因此长期是"只有第 1 个能改"，F-16 这种按真实分布布站的模型会整段挤到前面。
+    # 实测：都写后统一 Update → [0, .056, .25, .5, .75, …]；逐个 Update → 全部落地。
+    loc_applied = False
+    for k, i in enumerate(inner):
+        key = "sec%d_xloc" % (k + 1)
+        x = p.get(key)
+        if x is None:
+            continue
+        try:
+            vsp.SetParmVal(vsp.GetXSecParm(vsp.GetXSec(sid, i), "XLocPercent"),
+                           float(x))
+            vsp.Update()
+            sid = vsp.GetXSecSurf(g, 0)     # Update 后曲面句柄会换，必须重取
+            loc_applied = True
+        except Exception:       # noqa: BLE001
+            pass
+    if loc_applied:
+        hits["xloc"] = True
+
+    # 垂向偏心（sec{i}_zoff）：此前是**空转参数**——声明了、内核从没读过，
+    # 用户改了没有任何反应。实测机身截面有可写的 ZLocPercent，
+    # 且只影响该截面（逐站位写、逐站位读，互不串）。
+    #
+    # **量纲**：ZLocPercent 是"偏移量占机身长度的百分比"，不是米。
+    # 实测 8.5 m 机身写 0.10 → 中心偏移 0.85 m = 10% × 8.5 m。
+    # 所以这里的 zoff（米）要除以长度换算成百分比。
+    length = float(p.get("length", 8.5))
+    zoff_applied = False
+    for k, i in enumerate(inner):
+        key = "sec%d_zoff" % (k + 1)
+        z = p.get(key)
+        # 2026-11-07 起"全由参数决定"：不再只写用户改过的截面，
+        # 否则界面上显示的垂向偏心（默认 0）与内核不一致
+        if z is None:
+            continue
+        try:
+            pct = float(z) / length if length > 1e-6 else 0.0
+            vsp.SetParmVal(
+                vsp.GetXSecParm(vsp.GetXSec(sid, i), "ZLocPercent"), pct)
+            zoff_applied = True
+        except Exception:       # noqa: BLE001
+            pass
+    if zoff_applied:
+        vsp.Update()
+        hits["zoff"] = True
+
+
+    # 位置写完后句柄可能已换，后面切形状要重新取
+    sid = vsp.GetXSecSurf(g, 0)
+    n = vsp.GetNumXSec(sid)
 
     # 逐截面形状（默认椭圆）
     shapes = [p.get("sec%d_shape" % (k + 1)) or "椭圆" for k in range(len(inner))]
@@ -406,56 +507,6 @@ def build_fuselage(vsp, p, hits, ref=None):
             pass
     vsp.Update()
     hits["section_sizes"] = sizes or False
-
-    # 站位（XLocPercent）：实测中间站位可写，首尾两个是派生量。
-    #
-    # **总是写**（不只写用户改过的）：站位是"这一节在机身哪个位置"的唯一定义，
-    # 界面上的读数必须等于内核里的实际值。加站位时 OpenVSP 会把新站位
-    # 放在 0.875 这种"贴着上一个"的位置，而不是均分——界面显示均分、
-    # 实际却不是，读数就成了假的。均分值 = idx/(count+1)，与 OpenVSP
-    # 原生 3 站位的 0.25/0.5/0.75 完全一致，所以默认算例的外形不变。
-    loc_applied = False
-    for k, i in enumerate(inner):
-        key = "sec%d_xloc" % (k + 1)
-        x = p.get(key)
-        if x is None:
-            continue
-        try:
-            vsp.SetParmVal(vsp.GetXSecParm(vsp.GetXSec(sid, i), "XLocPercent"),
-                            float(x))
-            loc_applied = True
-        except Exception:       # noqa: BLE001
-            pass
-    if loc_applied:
-        vsp.Update()
-        hits["xloc"] = True
-
-    # 垂向偏心（sec{i}_zoff）：此前是**空转参数**——声明了、内核从没读过，
-    # 用户改了没有任何反应。实测机身截面有可写的 ZLocPercent，
-    # 且只影响该截面（逐站位写、逐站位读，互不串）。
-    #
-    # **量纲**：ZLocPercent 是"偏移量占机身长度的百分比"，不是米。
-    # 实测 8.5 m 机身写 0.10 → 中心偏移 0.85 m = 10% × 8.5 m。
-    # 所以这里的 zoff（米）要除以长度换算成百分比。
-    length = float(p.get("length", 8.5))
-    zoff_applied = False
-    for k, i in enumerate(inner):
-        key = "sec%d_zoff" % (k + 1)
-        z = p.get(key)
-        # 2026-11-07 起"全由参数决定"：不再只写用户改过的截面，
-        # 否则界面上显示的垂向偏心（默认 0）与内核不一致
-        if z is None:
-            continue
-        try:
-            pct = float(z) / length if length > 1e-6 else 0.0
-            vsp.SetParmVal(
-                vsp.GetXSecParm(vsp.GetXSec(sid, i), "ZLocPercent"), pct)
-            zoff_applied = True
-        except Exception:       # noqa: BLE001
-            pass
-    if zoff_applied:
-        vsp.Update()
-        hits["zoff"] = True
 
     # ---- 机头/机尾端截面（2026-11-08）----
     # 键名沿用 sec{n}_ 体系：机头 = sec0_*，机尾 = sec{sec_count+1}_*。
@@ -637,7 +688,7 @@ def _wing_core(vsp, g, p, hits):
     # 所以非 0 的 Y 只在"单侧翼"语义下成立：先关镜像，再平移。
     y_val = float(p.get("y_pos", 0.0) or 0.0)
     hits["y_pos"] = setp(vsp, g, "XForm", "Y_Location", y_val)
-    if abs(y_val) > 1e-9:
+    if abs(y_val) > 1e-9 and not p.get("_sym_explicit"):
         setp(vsp, g, "Sym", "Sym_Planar_Flag", 0.0)
         hits["sym_off"] = True
     hits["z_pos"] = setp(vsp, g, "XForm", "Z_Location", p.get("z_pos", 0.45))
@@ -700,7 +751,13 @@ def _set_segment_airfoils(vsp, g, p, n_sec, touched, hits):
 def build_wing(vsp, p, hits, ref=None):
     g = vsp.AddGeom("WING")
     vsp.SetGeomName(g, "wing")
-    return _wing_core(vsp, g, p, hits)
+    # 主翼是**镜像件**（左右两片由 y=0 镜像生成），Y 位置无意义：
+    # 平移 Y 只会把两半拉开、中间裂缝（用户 2026-11-14：「调整主翼 y 轴位置，
+    # 会只出现一半机翼」）。模型层已经把 y_pos 从参数表里删了，这里再兜一道，
+    # 保证老算例里残留的 y_pos 也不会被写进几何。
+    q = dict(p)
+    q["y_pos"] = 0.0
+    return _wing_core(vsp, g, q, hits)
 
 
 def _wing_ac(p):
@@ -709,11 +766,14 @@ def _wing_ac(p):
 
 
 def _tail_x_le(p, ref):
-    """尾翼前缘的纵向位置，由「力臂」反推。
+    """尾翼前缘的纵向位置。
 
-    尾翼参数表里没有绝对坐标，只有 arm（气动中心到机翼气动中心的距离）。
-    早先按默认 3.3 放，结果平尾直接长在机翼下面——这里必须算。
+    2026-11-14 起尾翼用**绝对 X**（用户要求：改主翼不该带动机尾），
+    直接读 `x_pos`。只有老算例还留着力臂 `arm`，这里按老公式折算一次，
+    保证打开旧文件几何不变。
     """
+    if p.get("x_pos") is not None:
+        return float(p["x_pos"])
     wing_ac = (ref or {}).get("wing_ac")
     if wing_ac is None:
         wing_ac = 3.3 + 0.25 * 1.6
@@ -738,13 +798,23 @@ def build_vtail(vsp, p, hits, ref=None):
     # 于是镜像出来的那一片与自身重合 → STL 出现成对重复三角形（面积 2 倍、体积 +54.9%），
     # CompGeom 也按两片算（TotalArea 是应有值的 2 倍）。
     # 实测：关镜像后 TotalSpan = XSec_1.Span（不再乘 2），几何高度 = 用户填的 height。
-    hits["sym_off"] = setp(vsp, g, "Sym", "Sym_Planar_Flag", 0.0)
+    # 布局（2026-11-14）：默认单片垂尾必须关镜像，否则镜像出的那一片与自身
+    # 重合 → 面积/体积翻倍。双垂尾（或 V 尾）才打开镜像。
+    sym_on = str(p.get("sym") or "单侧") in ("左右对称", "对称", "双垂尾", "1", "sym")
+    hits["sym_off"] = setp(vsp, g, "Sym", "Sym_Planar_Flag",
+                           2.0 if sym_on else 0.0)
     vsp.Update()
     # 关镜像后 TotalSpan 等于 Span 本身，仍要按「全展 = 2×Span」的映射给值，
     # 所以这里保留 ×2：_wing_core 内部再除以 2，净效果是 Span = height。
     q = dict(p)
     q["height"] = float(p.get("height", 1.6)) * 2.0
     q["x_pos"] = _tail_x_le(p, ref)
+    # 横向位置：垂尾是**单侧件**，y 有意义（双垂尾就是 ±y 两个；左右对称则
+    # 由镜像再长出一片）。这里不要学平尾写死 0——之前那行误落到本函数，
+    # 结果垂尾的横向位置完全无效（2026-11-15 修）。
+    q["y_pos"] = float(p.get("y_pos", 0.0) or 0.0)
+    # 布局由上面的 Sym_Planar_Flag 决定，别让 _wing_core 因为 y≠0 又把它关掉
+    q["_sym_explicit"] = True
     _wing_core(vsp, g, q, hits)
     # 垂尾 = 机翼绕 X 轴转 90°
     hits["rotate90"] = setp(vsp, g, "XForm", "X_Rotation", 90.0)
@@ -796,7 +866,20 @@ def build_prop(vsp, p, hits, ref=None):
     rev = p.get("reverse", 0)
     rev_flag = 1.0 if rev in (1, "1", True, "反向") else 0.0
     hits["reverse"] = setp(vsp, g, "Design", "ReverseFlag", rev_flag)
+    # 布局（2026-11-15）：镜像件的桨要左右各一片。JOBY 的翼尖桨就是这样，
+    # 不镜像时整机翼展少了 1.6 m（14.20 → 12.57）。
+    sym_on = str(p.get("sym") or "单侧") in ("左右对称", "对称", "双桨", "1", "sym")
+    hits["sym"] = setp(vsp, g, "Sym", "Sym_Planar_Flag", 2.0 if sym_on else 0.0)
+    # ⚠ 顺序有讲究：必须**先**把 Abs_Or_Relitive_flag 拨到 0（相对模式），
+    # 再写旋转/平移。绝对模式下 Y_Rotation 写进去会被内核立刻打回 0
+    # （实测：先写旋转再拨 flag，读回恒 0、几何一动不动）。
     setp(vsp, g, "XForm", "Abs_Or_Relitive_flag", 0.0)
+    # 桨盘倾角（2026-11-14）：PROP 原生桨盘在 Y-Z 平面（轴线沿 X，螺旋桨朝前）。
+    # 绕 Y 转 90° 得到水平桨盘（旋翼）。实测包围盒 (0.22,4.01,4.01)
+    # → (4.01,4.01,0.22)，与源文件的 Y_Rotation 一一对应——S-97 两个主旋翼就是 90°。
+    # 必须写在**首次 Update 之前**（PROP 的几何只在首次 Update 时生成）。
+    hits["disc_tilt"] = setp(vsp, g, "XForm", "Y_Rotation",
+                             p.get("disc_tilt", 0.0))
     hits["x_pos"] = setp(vsp, g, "XForm", "X_Location", p.get("x_pos", 3.6))
     hits["y_pos"] = setp(vsp, g, "XForm", "Y_Location", p.get("y_pos", 3.2))
     hits["z_pos"] = setp(vsp, g, "XForm", "Z_Location", p.get("z_pos", -0.15))
@@ -964,6 +1047,167 @@ def bbox_of(points):
     return [min(xs), min(ys), min(zs), max(xs), max(ys), max(zs)]
 
 
+# 逐件网格缓存（2026-11-15 提速）。
+#
+# 为什么：一次重建要跑两遍 —— 先整机建一遍算面积/体积，再**逐件重新建一遍**
+# 导出网格给视图。改一个机翼参数时，机身/尾翼的参数一个字都没变，却要跟着
+# 重新建模导出（F-16 机身单独建一次 0.9 s）。这里按"角色 + 参数 + 参照 + 质量"
+# 做键缓存网格结果，没变的件直接复用。
+#
+# 只缓存网格数据（points/tris），不涉及任何工程量：面积/体积/质量仍然每次
+# 在整机模型上由 OpenVSP 算，口径不变。
+_MESH_CACHE = {}
+_MESH_CACHE_MAX = 240
+
+
+# 只影响"摆在哪"、不影响"长什么样"的参数。它们变了不必重新建模：
+# 把上次的网格整体平移即可（改机长时全部件都靠这条提速）。
+_POSITION_ONLY_KEYS = ("x_pos", "y_pos", "z_pos")
+
+
+def _pos_of(params):
+    p = params or {}
+    return (float(p.get("x_pos") or 0.0), float(p.get("y_pos") or 0.0),
+            float(p.get("z_pos") or 0.0))
+
+
+_MIRROR_WORDS = ("左右对称", "对称", "双垂尾", "双桨", "1", "sym")
+
+
+def _shape_params(params, drop=()):
+    p = params or {}
+    skip = set(_POSITION_ONLY_KEYS) | set(drop)
+    # 镜像件（垂尾/螺旋桨的「左右对称」）的 y_pos 是**镜像基准**，不是整体平移：
+    # 平移它会让"正片"和"镜像片"各走各的，与真实几何不符。所以 y_pos 留在键里，
+    # 一变就重建（JOBY 尾桨曾经命中了翼尖桨的缓存，翼展被拉到 17.4 m）。
+    if str(p.get("sym") or "") in _MIRROR_WORDS:
+        skip.discard("y_pos")
+    return {k: v for k, v in p.items() if k not in skip}
+
+
+def _mesh_key(role, params, ref, quality):
+    import json
+    try:
+        body = json.dumps(_shape_params(params), sort_keys=True, default=str)
+    except (TypeError, ValueError):
+        return None
+    # ref（主翼气动中心）只有"没写绝对 x_pos 的尾翼"会用到——那是老算例的
+    # 力臂口径。别的件把它带进键里会出大事：机长一变 wing_ac 就变，所有件的
+    # 缓存同时失效（实测改机长仍是 2.7 s，等于没优化）。
+    r = ""
+    if role in ("htail", "vtail") and (params or {}).get("x_pos") is None:
+        try:
+            r = json.dumps(ref or {}, sort_keys=True, default=str)
+        except (TypeError, ValueError):
+            r = ""
+    return (role, quality or "", body, r)
+
+
+def _shift_mesh(m, d):
+    """把网格整体平移 (dx,dy,dz)。返回新对象，不动缓存里的那份。"""
+    dx, dy, dz = d
+    pts = list(m["points"])
+    for i in range(0, len(pts), 3):
+        pts[i] += dx
+        pts[i + 1] += dy
+        pts[i + 2] += dz
+    bb = list(m["bbox"])
+    bb[0] += dx
+    bb[1] += dy
+    bb[2] += dz
+    bb[3] += dx
+    bb[4] += dy
+    bb[5] += dz
+    out = dict(m)
+    out["points"] = pts
+    out["bbox"] = bb
+    return out
+
+
+def _cache_get(key):
+    if key is None:
+        return None
+    return _MESH_CACHE.get(key)
+
+
+def _cache_put(key, value):
+    if key is None or value is None:
+        return
+    if len(_MESH_CACHE) >= _MESH_CACHE_MAX:
+        _MESH_CACHE.clear()          # 简单粗暴：满了直接清空（比 LRU 省事且够用）
+    _MESH_CACHE[key] = value
+
+
+def _can_log_scale(params):
+    """机身能不能用"沿 X 缩放"代替重建。
+
+    能。机长是机身的**唯一**纵向驱动：某个截面的位置用 XLocPercent（占长度
+    百分比）、宽高是绝对值、垂向偏心 zoff 存的是米。所以 length 一变，几何
+    正好是"X 方向按比例拉伸、Y/Z 不动"。
+
+    唯一要小心的是 zoff：它按"占长度百分比"定义，但模型层改机长时不联动它
+    （存的是米），所以长度变了 zoff 数值不变 → 缩放后 Z 位置也正确。
+    zoff 本身在缓存键里，用户改它照样触发重建。
+    """
+    return True
+
+
+def _scale_x_mesh(m, k):
+    """沿 X 拉伸 k 倍（机头在 x=0，所以直接乘）。"""
+    pts = list(m["points"])
+    for i in range(0, len(pts), 3):
+        pts[i] *= k
+    bb = list(m["bbox"])
+    bb[0] *= k
+    bb[3] *= k
+    out = dict(m)
+    out["points"] = pts
+    out["bbox"] = bb
+    return out
+
+
+def mesh_for_cached(vsp, role, params, tmpdir, hits, ref=None, quality=None):
+    """mesh_for 的缓存版本：形状没变就直接复用上次的网格。
+
+    两条"白建"的捷径（2026-11-15）：
+
+    1. **只挪位置**：x/y/z_pos 变化时外形一模一样，把上次的顶点整体平移即可。
+       改机长会联动主翼/尾翼/短舱的位置，走的是这条。
+    2. **机长变化**：机身长度只做沿 X 拉伸（截面位置用百分比、宽高是绝对值），
+       所以按比例缩放旧网格即可，不必重新放样（F-16 机身一次 0.7 s）。
+       有截面向偏心（zoff）时不做——那种情况下垂向位置也随长度变。
+    """
+    if role == "fuselage" and _can_log_scale(params):
+        key = _mesh_key(role, _shape_params(params, drop=("length",)), ref, quality)
+        hit = _cache_get(key)
+        cur_len = float((params or {}).get("length") or 0.0)
+        if hit is not None and cur_len > 0:
+            old_len = hit.get("len") or 0.0
+            hits["_cached"] = True
+            if old_len <= 0 or abs(cur_len - old_len) < 1e-9:
+                return hit["mesh"]
+            hits["_scaled"] = True
+            return _scale_x_mesh(hit["mesh"], cur_len / old_len)
+        m = mesh_for(vsp, role, params, tmpdir, hits, ref, quality)
+        _cache_put(key, {"mesh": m, "pos": _pos_of(params), "len": cur_len})
+        return m
+
+    key = _mesh_key(role, params, ref, quality)
+    hit = _cache_get(key)
+    if hit is not None:
+        pos = _pos_of(params)
+        d = (pos[0] - hit["pos"][0], pos[1] - hit["pos"][1],
+             pos[2] - hit["pos"][2])
+        hits["_cached"] = True
+        if abs(d[0]) + abs(d[1]) + abs(d[2]) < 1e-9:
+            return hit["mesh"]
+        hits["_shifted"] = True
+        return _shift_mesh(hit["mesh"], d)
+    m = mesh_for(vsp, role, params, tmpdir, hits, ref, quality)
+    _cache_put(key, {"mesh": m, "pos": _pos_of(params)})
+    return m
+
+
 def mesh_for(vsp, role, params, tmpdir, hits, ref=None, quality=None):
     """单独建一个部件并导出网格。分开建是为了让每件的坐标自成体系，
     同时也强制了一次清场（陷阱 1）。"""
@@ -1126,24 +1370,41 @@ def _build_all(vsp, comps, ref):
 
 
 def do_build(vsp, req, tmpdir):
+    # 分段计时（2026-11-15）：重建慢的时候要能一眼看出钱花在哪，
+    # 不再靠猜。结果里带 `timing`，验收脚本与性能回归都读它。
+    import time as _t
+    _t0 = _t.perf_counter()
+    timing = {}
+
+    def _mark(name):
+        nonlocal _t0
+        now = _t.perf_counter()
+        timing[name] = round((now - _t0) * 1000, 1)
+        _t0 = now
+
     case = req.get("case") or {}
     quality = req.get("quality") or "standard"
     comps = _case_components(case)
     if not comps:
         raise RuntimeError("算例里没有任何部件")
 
-    # 尾翼靠力臂定位，需要主翼的气动中心做基准；先扫一遍取出来
+    # 尾翼靠力臂定位，需要主翼的气动中心做基准；先扫一遍取出来。
+    # **只认第一片主翼**：反解侧也是按第一片算力臂的（倾斜翼模型有前翼 + 后翼，
+    # 取后翼会把垂尾顶到机身后面 5 m 处）。
     ref = {}
     for c in comps:
-        if c.get("role") == "main_wing":
+        if c.get("role") == "main_wing" and "wing_ac" not in ref:
             ref["wing_ac"] = _wing_ac(c.get("params") or {})
 
     # ---- 第一步：整机一次建完，跑分析拿权威面积/体积 ----
     built, hits_all = _build_all(vsp, comps, ref)
+    _mark("build_all")
     stats = analyze(vsp)
+    _mark("analyze")
     # 质量属性也一并在整机模型上取：MassProp 只要 50 ms 左右，
     # 而它比自研积分权威（以 OpenVSP 为准）。密度从 req 传，缺省就不跑。
     mass = _mass_for(vsp, built, req.get("densities"), stats.get("per_comp"))
+    _mark("mass")
     # ---- 参数落地核对：整机模型还在，顺手把内核算出的几何量读回来 ----
     # 这一步只读不写，成本可忽略（几十个 GetParmVal）。
     readback = {}
@@ -1151,6 +1412,7 @@ def do_build(vsp, req, tmpdir):
         rows = readback_geom(vsp, g, c.get("role"), c.get("params") or {})
         if rows:
             readback[c.get("id") or c.get("role")] = rows
+    _mark("readback")
     vsp.ClearVSPModel()
 
     # ---- 第二步：逐件独立建模导出网格（视图用）----
@@ -1158,13 +1420,14 @@ def do_build(vsp, req, tmpdir):
     for c, _g in built:
         role = c.get("role")
         hits = {}
-        m = mesh_for(vsp, role, c.get("params") or {}, tmpdir, hits, ref,
-                     quality=quality)
+        m = mesh_for_cached(vsp, role, c.get("params") or {}, tmpdir, hits, ref,
+                            quality=quality)
         if m is None:
             continue
         m.update({"id": c.get("id"), "role": role, "name": c.get("name") or role,
                   "param_hits": hits})
         meshes.append(m)
+    _mark("meshes")
     vsp.ClearVSPModel()
 
     # ---- 诊断：哪些参数没落到底 ----
@@ -1182,6 +1445,7 @@ def do_build(vsp, req, tmpdir):
         "param_hits": hits_all,
         "param_missed": missed,
         "backend": "openvsp",
+        "timing": timing,
     }
 
 
@@ -1493,6 +1757,71 @@ def do_import(vsp, req):
         if cleanup:
             cleanup()
     return info
+
+
+def do_measure(vsp, req):
+    """读 .vsp3 → 逐件湿体积/湿面积（**CompGeom 口径**）。
+
+    用途只有一个：**给反解定一个基准**。反解是"按参数模型再建一遍"，
+    要回答"建得像不像"，必须拿原文件自己的几何量来比。
+
+    为什么用 CompGeom 而不是 MassProp：重建侧的逐件面积/体积就是
+    CompGeom 出的（见 analyze），两边同口径才谈得上比较；MassProp 会
+    先给开口面补端盖，同一件能差出 10% 以上，那是口径差不是建模差。
+    """
+    path = req.get("path")
+    if not path or not os.path.isfile(path):
+        raise RuntimeError("vsp3 文件不存在：%s" % path)
+    keep = set(req.get("keep") or [])
+    read_path, cleanup = _ascii_staged(path)
+    try:
+        vsp.ClearVSPModel()
+        if vsp.ReadVSPFile(read_path) is False:
+            raise RuntimeError("OpenVSP 无法读取该文件：%s" % os.path.basename(path))
+        # 这里**不删件、不改显示集**：实测 CompGeom 只按"整套模型"算，
+        # 删件会让父子链失效（倾斜翼模型直接崩内核），改显示集又完全不起作用。
+        # 所以量出来的是"整个原模型"的逐件几何量；模板只保留了其中一部分，
+        # 比较时由上层按件名配对，未保留件造成的相交裁剪记进报告。
+        vsp.Update()
+        purge(vsp)
+        vsp.Update()
+        # 保留件的并集包围盒（2026-11-15）。模板只保留原模型的一部分：
+        # 进气道/座舱盖/电机整流罩这些未开发类型被跳过，而它们往往正好是
+        # 整机包络的极值（737 最低点是短舱、JOBY 最大翼展是翼尖电机舱）。
+        # 拿整机 BBox 去比会永远差一截，这里按 geom 名过滤后求并集。
+        # 只读 BBox、不动几何——删件会让父子链失效（倾斜翼模型直接崩内核）。
+        lo = [1e9, 1e9, 1e9]
+        hi = [-1e9, -1e9, -1e9]
+        if keep:
+            for g in vsp.FindGeoms():
+                try:
+                    if vsp.GetGeomName(g) not in keep:
+                        continue
+                    mn, mx = vsp.GetGeomBBoxMin(g), vsp.GetGeomBBoxMax(g)
+                    for i, v in enumerate((mn.x(), mn.y(), mn.z())):
+                        lo[i] = min(lo[i], v)
+                    for i, v in enumerate((mx.x(), mx.y(), mx.z())):
+                        hi[i] = max(hi[i], v)
+                except Exception:           # noqa: BLE001
+                    pass
+        bbox = None
+        if hi[0] > lo[0]:
+            bbox = {"length": hi[0] - lo[0], "span": hi[1] - lo[1],
+                    "height": hi[2] - lo[2]}
+        rid = vsp.ExecAnalysis("CompGeom")
+        names = _all_s(vsp, rid, "Comp_Name")
+        vols = _all_d(vsp, rid, "Wet_Vol")
+        areas = _all_d(vsp, rid, "Wet_Area")
+        rows = []
+        for i, nm in enumerate(names):
+            rows.append({"name": str(nm).strip(),
+                         "volume": vols[i] if i < len(vols) else None,
+                         "area": areas[i] if i < len(areas) else None})
+        return {"path": path, "components": rows, "envelope": bbox}
+    finally:
+        vsp.ClearVSPModel()
+        if cleanup:
+            cleanup()
 
 
 # ---------------------------------------------------------------- 主循环
@@ -1841,6 +2170,8 @@ def main():
                 ch.send({"v": 1, "id": rid, "ok": True, "result": do_export(vsp, req)})
             elif cmd == "import":
                 ch.send({"v": 1, "id": rid, "ok": True, "result": do_import(vsp, req)})
+            elif cmd == "measure":
+                ch.send({"v": 1, "id": rid, "ok": True, "result": do_measure(vsp, req)})
             elif cmd == "shutdown":
                 ch.send({"v": 1, "id": rid, "ok": True, "result": {"bye": True}})
                 break

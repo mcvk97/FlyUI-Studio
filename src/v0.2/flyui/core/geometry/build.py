@@ -274,7 +274,8 @@ def build_wing(comp):
     if is_vtail:
         span_total = p["height"]
         z0 = p["z_pos"]
-        x0 = p["arm"] + 3.3                       # 垂尾靠后布置
+        # 2026-11-14 起尾翼用绝对 X（arm 力臂口径已并入 x_pos）
+        x0 = p.get("x_pos", 7.8)
         # 弦长方向需换算到机体 X：先用轴向投影求弦向包围盒
         # （后掠角的 tan 影响使实际 X 范围为 x0 ~ x0+root_c+tan(sweep)*height）
         mesh = Mesh(comp.name, (x0 + root_c * 0.5, 0.0, z0 + span_total / 2))
@@ -303,7 +304,7 @@ def build_wing(comp):
     z0 = p.get("z_pos", 0.0)
     sweep = math.radians(p["sweep"])
     dihedral = math.radians(p.get("dihedral", 0.0))
-    x0 = p.get("x_pos", 3.3) if comp.role == "main_wing" else 3.3 + p["arm"]
+    x0 = p.get("x_pos", 3.3)
     mesh = Mesh(comp.name, (x0 + root_c * 0.4, 0.0, z0))
     mesh.role = comp.role
 

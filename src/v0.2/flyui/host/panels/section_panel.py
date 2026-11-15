@@ -20,7 +20,8 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QRegularExpression, Qt, Signal
+from PySide6.QtGui import QRegularExpressionValidator
 from PySide6.QtWidgets import (QHBoxLayout, QLabel, QSizePolicy, QToolButton,
                                QVBoxLayout, QWidget)
 
@@ -28,7 +29,8 @@ from core.model.case import (FUSELAGE_COMMON_FIELDS, FUSELAGE_SECTION_SHAPES,
                              SEG_COUNT_SPEC, WING_SECTION_AIRFOILS,
                              WING_SECTION_FIELDS, shape_fields)
 from host import theme
-from host.widgets import ElidedLabel, NoWheelComboBox, NumericField
+from host.widgets import (ElidedLabel, FlowLayout, NoWheelComboBox,
+                          NumericField)
 
 # 归到「高级参数」里的机身字段：聚类 + 形状的高级项
 FUSELAGE_ADVANCED = {"fwd_cluster", "aft_cluster"}
@@ -75,11 +77,12 @@ class SectionEditor(QWidget):
         # 所以这里不再写"n 段 / n+1 个截面"那种换算，直接给数字。
         self.count = QLabel("中间截面")
         head.addWidget(self.count)
-        self.fld_count = NumericField(0, 12, 3, decimals=0, step=1.0, is_int=True)
+        self.fld_count = NumericField(3, 24, 3, decimals=0, step=1.0, is_int=True)
         self.fld_count.setFixedWidth(46)
         self.fld_count.setToolTip(
             "两端之间再插几个截面。\n"
-            "机身：两端是机头/机尾（默认 3 个中间截面 = OpenVSP 原生）。\n"
+            "机身：两端是机头/机尾（默认 3 个中间截面 = OpenVSP 原生），"
+            "页签按「截面 0 = 机头 … 截面 N+1 = 机尾」连续编号。\n"
             "翼面：两端是根部/梢部截面，中间每加一个就把机翼多分一段，"
             "每段可单独设展长、后掠、上反、扭转、安装角与翼型。")
         self.fld_count.valueChanged.connect(self._on_count)
@@ -88,12 +91,15 @@ class SectionEditor(QWidget):
         head.addWidget(self.lbl_count)
         lay.addLayout(head)
 
-        # --- 标签页：#0 #1 #2 ---
-        self.tabs_row = QHBoxLayout()
-        self.tabs_row.setContentsMargins(0, 0, 0, 0)
-        self.tabs_row.setSpacing(4)
+        # --- 标签页：0 1 2 …（按宽度自动换行，见 FlowLayout 说明） ---
+        self.tabs_row = FlowLayout(hspacing=4, vspacing=4)
         lay.addLayout(self.tabs_row)
         self._tabs = []
+
+        # --- 编号说明：页签上只有数字，含义写在这一行 ---
+        self.lbl_legend = QLabel("")
+        self.lbl_legend.setWordWrap(True)
+        lay.addWidget(self.lbl_legend)
 
         # --- 当前截面说明 ---
         self.meta = QLabel("")
@@ -201,6 +207,8 @@ class SectionEditor(QWidget):
             f"color:{theme.TEXT_DIM};font-size:{theme.FONT_SIZES['DESC']}px;")
         self.meta.setStyleSheet(
             f"color:{theme.TEXT_DIM};font-size:{theme.FONT_SIZES['DESC']}px;")
+        self.lbl_legend.setStyleSheet(
+            f"color:{theme.TEXT_MUTE};font-size:{theme.FONT_SIZES['MICRO']}px;")
         self.type_label.setStyleSheet(
             f"color:{theme.TEXT};font-size:{theme.FONT_SIZES['BODY']}px;")
         self.type_note.setStyleSheet(
@@ -223,8 +231,8 @@ class SectionEditor(QWidget):
         b.setStyleSheet(
             f"QToolButton{{border:1px solid {theme.LINE};border-radius:4px;"
             f"background:{theme.BG2};color:{theme.TEXT_DIM};"
-            f"padding:4px 10px;font-size:{theme.FONT_SIZES['DESC']}px;"
-            f"min-width:30px;}}"
+            f"padding:2px 4px;font-size:{theme.FONT_SIZES['DESC']}px;"
+            f"min-width:22px;}}"
             f"QToolButton:hover{{background:{theme.BG3};color:{theme.TEXT};}}"
             f"QToolButton:checked{{background:{theme.ACCENT_SOFT};"
             f"color:{theme.ACCENT_TEXT};border-color:{theme.ACCENT_LINE};"
@@ -258,10 +266,14 @@ class SectionEditor(QWidget):
             return 1
 
     def _rebuild_tabs(self, n):
-        """页签：机身 = 机头 + 中间各截面 + 机尾；翼面 = 各段。
+        """页签：机身按「截面 0 = 机头 … 截面 n+1 = 机尾」连续编号；翼面按段号。
 
         机头/机尾用**逻辑索引 0 与 n+1**，参数键沿用 sec0_*/sec{n+1}_*——
         这样校验、touched 标记、存档清理都不用新增机制（2026-11-08）。
+
+        页签上只写数字（2026-11-14 用户要求把「机头」改成「截面 0」）：
+        13 个页签要写「截面 n」根本排不下，左栏 218 px 里只会被压成省略号，
+        反而看不出到底有几个截面。数字 + 下面一行图例，数量一眼能数。
         """
         while self.tabs_row.count():
             item = self.tabs_row.takeAt(0)
@@ -278,29 +290,33 @@ class SectionEditor(QWidget):
                 w.deleteLater()
         self._tabs, self._tab_index = [], []
         role = (self._comp or {}).get("role")
-        if role == "fuselage":
-            seq = [0] + list(range(1, n + 1)) + [n + 1]
-        else:
-            seq = list(range(1, n + 1))
+        is_fus = role == "fuselage"
+        seq = ([0] + list(range(1, n + 1)) + [n + 1]) if is_fus else list(range(1, n + 1))
         for k in seq:
-            if k == 0:
-                label = "机头"
-            elif k == n + 1:
-                label = "机尾"
-            elif role != "fuselage":
-                label = "第 %d 段" % k
+            if is_fus and k == 0:
+                tip = "截面 0 · 机头端截面（默认「点」= 尖头）"
+            elif is_fus and k == n + 1:
+                tip = "截面 %d · 机尾端截面（默认「点」= 尖头）" % k
+            elif is_fus:
+                tip = "截面 %d / 共 %d 个截面（0 = 机头，%d = 机尾）" % (k, n + 2, n + 1)
             else:
-                label = "截面 %d" % k
+                tip = "第 %d 段 / 共 %d 段（截面 %d → %d）" % (k, n, k, k + 1)
             b = QToolButton()
-            b.setText(label)
+            b.setText(str(k))
+            b.setToolTip(tip)
             b.setCheckable(True)
             b.setAutoRaise(True)
             b.setCursor(Qt.PointingHandCursor)
+            b.setFixedHeight(22)
+            b.setMinimumWidth(26)
             b.clicked.connect(lambda _c=False, idx=k: self._select(idx))
             self._style_tab(b)
             self.tabs_row.addWidget(b)
             self._tabs.append(b)
             self._tab_index.append(k)
+        self.lbl_legend.setText(
+            "0 = 机头端 · %d = 机尾端 · 中间 %d 个截面" % (n + 1, n) if is_fus
+            else "数字 = 第几段（共 %d 段，%d 个截面）" % (n, n + 1))
 
     def _select(self, index):
         self._index = index
@@ -359,12 +375,15 @@ class SectionEditor(QWidget):
         self.fld_count.blockSignals(False)
 
         if role == "fuselage":
+            # 编号口径（2026-11-14 用户要求）：「机头」改叫「截面 0」，机尾是「截面 n+1」，
+            # 与 OpenVSP 的 Section 列表一一对得上，数一遍就知道缺没缺。
             if self._index == 0:
-                self.meta.setText("机头端截面 · 默认「点」= 尖头")
+                self.meta.setText("截面 0 · 机头端（默认「点」= 尖头）")
             elif self._index == n + 1:
-                self.meta.setText("机尾端截面 · 默认「点」= 尖头")
+                self.meta.setText("截面 %d · 机尾端（默认「点」= 尖头）" % (n + 1))
             else:
-                self.meta.setText("第 %d 个%s（共 %d 个）" % (self._index, word, n))
+                self.meta.setText("截面 %d / 共 %d 个（中间 %d 个）"
+                                  % (self._index, n + 2, n))
         else:
             if n == 1:
                 self.meta.setText("第 1 段 · 根部截面 → 梢部截面（中间不插截面）")
@@ -380,7 +399,21 @@ class SectionEditor(QWidget):
             self.type_combo.clear()
             for c in choices:
                 self.type_combo.addItem(c)
-            if shape in choices:
+            # 翼型允许**任意 NACA 四位**（2026-11-14 用户要求）：真实模型的
+            # 翼型（0018/0010/2412…）远超预设，纯下拉会把它们替换成最近的预设。
+            # 机身截面形状仍走下拉（形状是内核枚举，不能自由输入）。
+            free = role != "fuselage"
+            self.type_combo.setEditable(free)
+            if free:
+                self.type_combo.setInsertPolicy(NoWheelComboBox.NoInsert)
+                if not getattr(self, "_type_validator", None):
+                    self._type_validator = QRegularExpressionValidator(
+                        QRegularExpression(
+                            r"(?:NACA\s*)?\d{0,4}",
+                            QRegularExpression.CaseInsensitiveOption),
+                        self.type_combo)
+                    self.type_combo.setValidator(self._type_validator)
+            if shape:
                 self.type_combo.setCurrentText(shape)
             self.type_hint.setText(self._type_hint(role, shape))
         finally:
@@ -476,6 +509,12 @@ class SectionEditor(QWidget):
     def _on_type(self, text):
         if self._updating or not self._comp:
             return
+        if self._comp["role"] != "fuselage":
+            # 可编辑翼型：**凑满四位**才提交。"N"、"NA"、"NACA 00" 这些半成品
+            # 送进命令层会直接被拒，界面还会弹一串错。
+            import re as _re
+            if not _re.match(r"^\s*(?:NACA\s*)?\d{4}\s*$", str(text), _re.I):
+                return
         self.type_hint.setText(self._type_hint(self._comp["role"], text))
         self._on_edit(self._type_key(self._comp["role"], self._index), text)
         # 形状变了，字段集也跟着变：先本地按新形状重画。

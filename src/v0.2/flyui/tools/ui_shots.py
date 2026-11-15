@@ -62,6 +62,9 @@ def main():
     win.move(20, 20)
     win.show()
     pump(app, 2.5)
+    from tools._fixture import ensure_aircraft
+    ensure_aircraft(win, eng)      # 启动是空白画布，验收要先有一架飞机
+    pump(app, 1.6)
 
     # 选中机身 → 截面编辑区显示站位
     state = win.call_state() or {"components": []}

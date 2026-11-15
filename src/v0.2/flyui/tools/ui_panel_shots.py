@@ -56,6 +56,9 @@ def main():
     win.resize(1600, 980)
     win.show()
     pump(app, 1.2)
+    from tools._fixture import ensure_aircraft
+    ensure_aircraft(win, eng)      # 启动是空白画布，验收要先有一架飞机
+    pump(app, 1.6)
 
     state = win.call_state() or {"components": []}
     fus = next((c["id"] for c in state["components"] if c["role"] == "fuselage"), None)

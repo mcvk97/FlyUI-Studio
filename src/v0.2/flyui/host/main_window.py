@@ -23,10 +23,12 @@ SETTINGS_ORG, SETTINGS_APP = "FlyUI", "FlyUI Studio"
 RECENT_KEY = "project/recent"
 RECENT_MAX = 10
 LAST_DIR_KEY = "project/last_dir"
+# 上次选中的模型库机型：起草（未保存）状态下退出后，下次"接着上次"用得上
+LAST_MODEL_KEY = "project/last_model"
 CASE_FILE_NAME = "case.json"
 
 from host import icons
-from host import theme
+from host import dialogs, theme
 from host.bridge import Bridge
 from host.function_rail import FUNCTIONS, FunctionRail
 from host.panels.data_panel import DataPanel
@@ -58,14 +60,14 @@ ISSUE_SHORT = {
     "X_OVERLAP": ("穿模", "error"),
     "X_SPACING": ("间距不足", "warn"),
     "X_WING_BEYOND": ("后缘出机身", "error"),
-    "X_TAIL_BEYOND": ("力臂过长", "warn"),
+    "X_TAIL_BEYOND": ("尾翼偏后", "warn"),
     "X_POD_OUTSIDE": ("超出翼尖", "warn"),
 }
 
 # 问题码 → 该由哪个部件、哪个参数负责。用于把提示落到参数行上。
 PARAM_MARKS = {
-    ("X_TAIL_BEYOND", "htail"): ("arm",),
-    ("X_TAIL_BEYOND", "vtail"): ("arm",),
+    ("X_TAIL_BEYOND", "htail"): ("x_pos",),
+    ("X_TAIL_BEYOND", "vtail"): ("x_pos",),
     ("X_TAIL_BEYOND", "fuselage"): ("length",),
     ("X_POD_OUTSIDE", "pod"): ("y_pos",),
     ("X_POD_OUTSIDE", "main_wing"): ("span",),
@@ -178,16 +180,16 @@ class NewCaseDialog(QDialog):
     def _on_ok(self):
         name = self.edit_name.text().strip()
         if not name:
-            QMessageBox.warning(self, "名称不能为空", "请填写算例名称。")
+            dialogs.warn(self, "名称不能为空", "请填写算例名称。")
             return
         base = self.edit_dir.text().strip()
         if not base:
-            QMessageBox.warning(self, "请选择位置", "请选择算例存放的位置。")
+            dialogs.warn(self, "请选择位置", "请选择算例存放的位置。")
             return
         if not os.path.isdir(base):
-            QMessageBox.warning(self, "位置不存在",
-                                f"目录不存在：\n{base}\n\n请选择已存在的目录，"
-                                "或先创建它。")
+            dialogs.warn(self, "位置不存在",
+                         f"目录不存在：\n{base}\n\n请选择已存在的目录，"
+                         "或先创建它。")
             return
         self.accept()
 
@@ -206,6 +208,15 @@ class MainWindow(QMainWindow):
         self._build_parts = {}
         self._last_result = None
         self._pending_task = None
+        # 重建防抖：**一个**定时器反复重启，而不是每次改动都 singleShot 一个新的。
+        # 用 singleShot 时连改 5 个参数会挂 5 个定时器，第一个开始重建后
+        # 其余陆续到点又各起一次 → 多个构建任务并发、_pending_task 被覆盖，
+        # 上一次的结果没人接：进度条卡住、视图加载到旧网格，严重时直接闪退
+        # （2026-11-15 用户报"改参数时闪退"）。
+        self._build_timer = QTimer(self)
+        self._build_timer.setSingleShot(True)
+        self._build_timer.setInterval(300)
+        self._build_timer.timeout.connect(self._build)
         self._errors_in_row = 0
         self._previews = {}          # 部件 id -> PartPreview
         self._view_primed = False    # 是否已出过第一张图（决定要不要自动适配视角）
@@ -739,12 +750,11 @@ class MainWindow(QMainWindow):
         # 必须等事件循环起来后主动应用一次。
         QTimer.singleShot(0, self._apply_view_toggles)
         self.rail.changed.connect(self._on_function)
-        self.library.askAddDir.connect(self._lib_add_dir)
-        self.library.askRemoveDir.connect(self._lib_remove_dir)
-        self.library.askRefresh.connect(self._refresh_library)
-        self.library.askInspect.connect(self._lib_inspect)
-        self.library.askNewCase.connect(self._lib_new_case)
-        self.library.askReveal.connect(self._lib_reveal)
+        self.library.askLoadModel.connect(self._lib_load_model)
+        self.library.askAddModel.connect(self._lib_add_model)
+        self.library.askRemoveModel.connect(self._lib_remove_model)
+        self.library.askOpenDir.connect(self._open_model_dir)
+        self.library.askLoadModel.connect(self._lib_load_model)
         self.export_page.exportVsp3.connect(lambda: self._export_vsp3())
         self.export_page.exportStl.connect(self._export_stl)
         self.export_page.exportViews.connect(self._export_views)
@@ -824,7 +834,7 @@ class MainWindow(QMainWindow):
             self._refresh_params()
         elif key == "model":
             # 模型库：进页面才扫。扫描只读 stat，但仍不该在启动时无谓地读盘
-            self._refresh_library(self.library.edit_search.text().strip())
+            self._refresh_models()
         elif key == "export":
             self._refresh_export_state()
         else:
@@ -848,7 +858,29 @@ class MainWindow(QMainWindow):
             self.lbl_rev.setToolTip(
                 f"Python {env['python']} · 后端 {env.get('backend')}")
         self._refresh_license()
-        self._new_case(silent=True)
+        self._restore_startup()
+
+    def _restore_startup(self):
+        """启动 = 空白画布（2026-11-14 用户定）。
+
+        之前做过"接着上次状态"（草稿 + 最近算例 + 上次机型），用户明确改成：
+        **每次打开都是空白画布，不保存就清空**。所以这里不再读任何会话记录，
+        顺手把旧版本留下的草稿文件删掉，免得它继续躺在磁盘上误导人。
+
+        空白画布 = 0 个部件的算例：用户在「模型库」里挑一个机型载入，
+        或者在部件树点「＋ 添加部件」自己搭。
+        """
+        self._wipe_session_draft()
+        self._new_case(silent=True, template="blank", name="未命名算例")
+        return False
+
+    def _wipe_session_draft(self):
+        """删掉旧版会话草稿（不再使用；留着只会让人以为"还能恢复"）。"""
+        try:
+            from infra import session as session_mod
+            session_mod.clear_draft()
+        except Exception:               # noqa: BLE001
+            pass
 
     def _refresh_license(self):
         r = self.engine.call("app.license")
@@ -927,7 +959,10 @@ class MainWindow(QMainWindow):
             msg.setInformativeText(f"建议：{e['fix']}")
         msg.setDetailedText(f"错误码：{e['code']}\n"
                             f"上下文：{e.get('detail') or '—'}")
+        # 标准按钮的文字来自 Qt 翻译文件，本机 runtime 里被裁掉了 →
+        # 会显示成英文「OK」。这里显式给中文（2026-11-14）。
         msg.setStandardButtons(QMessageBox.Ok)
+        msg.button(QMessageBox.Ok).setText("知道了")
         msg.exec()
 
     def _status(self, text, color=None):
@@ -984,6 +1019,14 @@ class MainWindow(QMainWindow):
         self._settings().setValue(RECENT_KEY, [])
         self._rebuild_recent_menu()
 
+    # ---- 上次选中的模型（会话恢复用）----
+
+    def _set_last_model(self, tid):
+        self._settings().setValue(LAST_MODEL_KEY, tid or "")
+
+    def _last_model(self):
+        return self._settings().value(LAST_MODEL_KEY, "") or ""
+
     def _rebuild_recent_menu(self):
         menu = getattr(self, "menu_recent", None)
         if menu is None:
@@ -1013,8 +1056,46 @@ class MainWindow(QMainWindow):
     # ---- 未保存判定 ----
 
     def _is_dirty(self):
+        """与磁盘不一致（没存过 / 存过又改了）。标题里的"未保存"用它。"""
         case = self.engine.case
         return bool(case is not None and case.revision != case.saved_revision)
+
+    def _has_edits(self):
+        """用户自己改过没有（相对载入/打开/保存那一刻）。
+
+        这是"要不要问保存"的唯一口径：载入一架模型但一个参数都没动，
+        换下一个机型时不该被问——载入不是修改（2026-11-14 用户反馈）。
+        """
+        case = self.engine.case
+        if case is None:
+            return False
+        marker = getattr(case, "edited_since_baseline", None)
+        if callable(marker):
+            return bool(marker())
+        base = getattr(case, "baseline_revision", -1)
+        if base < 0:
+            base = case.saved_revision
+        return case.revision != base
+
+    def _mark_baseline(self):
+        """把"现在"记成清洁基线：新建 / 打开 / 载入 / 保存成功后调用。"""
+        case = self.engine.case
+        if case is None:
+            return
+        if hasattr(case, "mark_baseline"):
+            case.mark_baseline()
+        else:
+            case.baseline_revision = case.revision
+        self._update_title()
+
+    def _has_unsaved_work(self):
+        """有没有"值得拦一下"的未保存内容。
+
+        空白画布（一个部件都没有）不算：用户刚打开、还没动手，
+        关窗口不该先被问"要不要保存"（2026-11-14 启动改空白画布后补的）。
+        """
+        case = self.engine.case
+        return bool(case is not None and case.components and self._has_edits())
 
     def _update_title(self):
         """标题栏 = 算例名 + 未保存标记 + 目录。
@@ -1026,29 +1107,32 @@ class MainWindow(QMainWindow):
         if case is None:
             self.setWindowTitle("FlyUI Studio · 飞行器构型设计工作台")
             return
-        star = " *" if self._is_dirty() else ""
+        # "*" 表示"改过还没存"，不是"没落盘"——没落盘在下面的〔未保存〕里已经写了。
+        star = " *" if self._has_edits() else ""
         where = case.source_path or "未保存"
         self.setWindowTitle(f"{case.name}{star} — FlyUI Studio〔{where}〕")
 
     def _confirm_discard(self):
         """切换算例前问一次；返回 False = 用户取消，调用方必须原路返回。"""
-        if not self._is_dirty():
+        if not self._has_unsaved_work():
             return True
-        r = QMessageBox.question(
+        r = dialogs.ask_save(
             self, "尚未保存",
             f"算例「{self.engine.case.name}」有未保存的修改，是否保存？",
-            QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel,
-            QMessageBox.Save)
-        if r == QMessageBox.Cancel:
+            "选「不保存」＝丢弃这些修改，之后无法找回。")
+        if r == "cancel":
             return False
-        if r == QMessageBox.Save:
+        if r == "save":
             return self._save_case(False) is not False
         return True
 
     # ---- 新建 / 打开 / 保存 ----
 
-    def _new_case(self, silent=False):
-        template, name, path = "ga", "通用飞机 方案A", None
+    def _new_case(self, silent=False, template="ga", name=None, path=None):
+        # silent=True 是"程序自己起一个算例"（启动、验收），不弹任何窗；
+        # 启动走 template="blank" → 空白画布，连默认机型都不给。
+        if name is None:
+            name = "空白算例" if template == "blank" else "通用飞机 方案A"
         if not silent:
             if not self._confirm_discard():
                 return
@@ -1057,18 +1141,19 @@ class MainWindow(QMainWindow):
                 return
             name, template, path = dlg.values()
             if os.path.isdir(path) and os.listdir(path):
-                if QMessageBox.question(
+                if not dialogs.ask(
                         self, "目录非空",
-                        f"目录已存在且不为空：\n{path}\n\n"
-                        "继续会在其中写入新的 case.json（原有同名文件被覆盖，"
-                        "旧文件保留为 case.json.bak）。是否继续？",
-                        QMessageBox.Yes | QMessageBox.No,
-                        QMessageBox.No) != QMessageBox.Yes:
+                        f"目录已存在且不为空：\n{path}",
+                        "继续会在其中写入新的 case.json"
+                        "（原有同名文件被覆盖，旧文件保留为 case.json.bak）。",
+                        yes_text="继续", no_text="取消", default_yes=False,
+                        danger=True):
                     return
         r = self._call("case.new", {"name": name, "template": template, "path": path},
                        quiet=silent)
         if r:
             self._view_primed = False
+            self._mark_baseline()      # 刚建出来 = 没改过
             if not silent:
                 self._remember_dir(path)
                 self._push_recent(path)
@@ -1102,6 +1187,7 @@ class MainWindow(QMainWindow):
         self._remember_dir(path)
         self._push_recent(path)
         self._view_primed = False
+        self._mark_baseline()          # 刚打开 = 没改过
         if r.get("recovered"):
             self._status("算例已从备份恢复（原文件保留为 case.json.corrupt）", theme.WARN)
         elif r.get("legacy_vsp3"):
@@ -1135,16 +1221,16 @@ class MainWindow(QMainWindow):
             path = os.path.abspath(path)
             src = os.path.abspath(case.source_path) if case.source_path else ""
             if src and os.path.normcase(path) == os.path.normcase(src):
-                QMessageBox.information(self, "目录相同",
-                                        "目标目录与当前算例目录相同，请选择另一个目录。")
+                dialogs.info(self, "目录相同",
+                             "目标目录与当前算例目录相同，请选择另一个目录。")
                 return False
             if os.path.isdir(path) and os.listdir(path):
-                if QMessageBox.question(
-                        self, "目标目录非空",
-                        f"{path}\n\n该目录已有内容。继续会覆盖同名文件"
-                        "（case.json 与产物），是否继续？",
-                        QMessageBox.Yes | QMessageBox.No,
-                        QMessageBox.No) != QMessageBox.Yes:
+                if not dialogs.ask(
+                        self, "目标目录非空", f"{path}",
+                        "该目录已有内容。继续会覆盖同名文件"
+                        "（case.json 与产物）。",
+                        yes_text="覆盖", no_text="取消", default_yes=False,
+                        danger=True):
                     return False
             r = self._call("case.saveAs", {"path": path})
             if not r:
@@ -1153,13 +1239,27 @@ class MainWindow(QMainWindow):
             self._push_recent(path)
             self._status(f"已另存为 {r['path']}（复制 {r.get('copied', 0)} 个产物）",
                          theme.OK)
+            self._mark_baseline()
             self._update_title()
             return True
         path = None
         if not case.source_path:
-            path = QFileDialog.getExistingDirectory(self, "选择算例保存目录", self._last_dir())
-            if not path:
+            # 还没保存过（模型库载入的内存算例）：问**父目录**，算例目录按名称自动建，
+            # 这样用户不用先自己新建一个同名文件夹。
+            base = QFileDialog.getExistingDirectory(
+                self, "选择算例保存位置（将新建以算例名命名的文件夹）", self._last_dir())
+            if not base:
                 return False
+            base = os.path.abspath(base)
+            path = os.path.join(base, safe_dirname(case.name))
+            if os.path.isdir(path) and os.listdir(path):
+                if not dialogs.ask(
+                        self, "目录已存在", f"{path}",
+                        "该目录已有内容。继续会覆盖同名文件"
+                        "（原有 case.json 保留为 .bak）。",
+                        yes_text="覆盖", no_text="取消", default_yes=False,
+                        danger=True):
+                    return False
         r = self._call("case.save", {"path": path} if path else {})
         if not r:
             return False
@@ -1173,6 +1273,7 @@ class MainWindow(QMainWindow):
             self._status(f"已保存到 {r['path']}（几何未变，未重写 .vsp3）", theme.OK)
         else:
             self._status(f"已保存到 {r['path']}（核心 .vsp3 未写回）", theme.WARN)
+        self._mark_baseline()          # 存完 = 没改过
         self._update_title()
         return True
 
@@ -1184,15 +1285,13 @@ class MainWindow(QMainWindow):
             self.data.append_log("warn", "检测到旧结构，未自动迁移（无弹窗模式）：%s"
                                  % legacy_path)
             return
-        r = QMessageBox.question(
-            self, "旧结构算例",
-            "这个算例的核心 .vsp3 还在 CAD/ 目录下（旧结构）。\n\n"
-            "从 v1.5 起，核心文件与算例同名、放在算例根目录，"
-            "报告与交付都以它为准。\n\n"
-            "是否现在就升级？原文件会保留为 CAD\\model.vsp3.bak，"
-            "不升级也能继续用旧结构。",
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
-        if r != QMessageBox.Yes:
+        if not dialogs.ask(
+                self, "旧结构算例",
+                "这个算例的核心 .vsp3 还在 CAD/ 目录下（旧结构）。",
+                "从 v1.5 起，核心文件与算例同名、放在算例根目录，"
+                "报告与交付都以它为准。\n\n原文件会保留为 "
+                "CAD\\model.vsp3.bak，不升级也能继续用旧结构。",
+                yes_text="现在升级", no_text="暂不升级", default_yes=True):
             self._status("已保留旧结构（核心 .vsp3 仍在 CAD/ 下）", theme.WARN)
             return
         res = self._call("case.migrate", {})
@@ -1203,100 +1302,102 @@ class MainWindow(QMainWindow):
     def _warn_external_change(self, state):
         if os.environ.get("FLYUI_NO_MODAL") == "1":
             return
-        QMessageBox.information(
+        dialogs.info(
             self, "文件被外部修改",
-            "核心 .vsp3 的哈希与上次保存时不一致，说明它在 FlyUI 之外被改过"
-            "（例如直接用 OpenVSP 编辑并保存）。\n\n"
+            "核心 .vsp3 在 FlyUI 之外被改过（例如用 OpenVSP 编辑并保存）。",
             "参数已按文件内容重新合并：你在这个软件里显式改过的值保留，"
-            "其余值跟随文件。\n\n"
-            f"文件：{state.get('path')}")
+            "其余值跟随文件。\n\n文件：%s" % state.get("path"))
 
     # ---------------------------------------------------------------- 模型库
 
-    def _refresh_library(self, query=""):
-        """扫描素材目录：只读磁盘状态，不解析。
+    def _refresh_models(self):
+        """刷新模型库：内置机型 + 用户自定义模型。
 
-        解析（反解 vsp3）要起内核，按"点中哪一行算哪一行"走，
-        否则打开这个页面就要等好几十秒。
+        只列目录、不解析：反解一份 vsp3 要起内核，选中并点「载入」时才做。
         """
-        r = self._call("library.list", {"query": query or ""})
+        from core.model.templates import user_model_dir
+        r = self._call("library.templates", quiet=True)
         if r is None:
             return
-        self.library.show_items(r.get("items") or [], dirs=r.get("dirs") or [],
-                                errors=r.get("errors") or [])
-        if not (r.get("dirs") or []):
-            self._status("模型库还没有素材目录，点「添加目录…」选一个放 .vsp3 的文件夹",
-                         theme.WARN)
-        else:
-            bad = len([e for e in (r.get("errors") or []) if e.get("reason")])
-            tail = "（%d 个目录读不了）" % bad if bad else ""
-            self._status("模型库：%d 份素材%s" % (r.get("scanned") or 0, tail),
-                         theme.WARN if bad else theme.OK)
+        self.library.show_models((r.get("items") or []), model_dir=user_model_dir())
+        for p in (r.get("problems") or []):
+            self.data.append_log("warn", "模型库 %s：%s"
+                                 % (p.get("file"), p.get("reason")))
 
-    def _lib_add_dir(self):
-        d = QFileDialog.getExistingDirectory(self, "选择素材目录", self._last_dir())
-        if not d:
-            return
-        r = self._call("library.addDir", {"path": d})
-        if r is None:
-            return
-        if not r.get("added") and r.get("reason"):
-            self._status(r["reason"], theme.WARN)
-        self._refresh_library(self.library.edit_search.text().strip())
-
-    def _lib_remove_dir(self, path):
-        if os.environ.get("FLYUI_NO_MODAL") != "1":
-            if QMessageBox.question(
-                    self, "移出模型库",
-                    "只把这个目录从库里去掉，磁盘上的文件一个都不会删。\n\n%s" % path,
-                    QMessageBox.Yes | QMessageBox.No,
-                    QMessageBox.No) != QMessageBox.Yes:
-                return
-        r = self._call("library.removeDir", {"path": path})
-        if r is not None:
-            self._refresh_library(self.library.edit_search.text().strip())
-
-    def _lib_inspect(self, iid, path):
-        r = self._call("library.inspect", {"id": iid, "path": path}, quiet=True)
-        self.library.show_detail(r if r is not None
-                                 else {"id": iid, "error": "解析失败，详见日志"})
-
-    def _lib_reveal(self, path):
+    def _open_model_dir(self):
+        """在资源管理器里打开自定义模型目录（不存在就先建）。"""
+        from core.model.templates import user_model_dir
+        d = user_model_dir()
         try:
-            os.startfile(os.path.dirname(path))       # noqa: S606
+            os.makedirs(d, exist_ok=True)
+            os.startfile(d)          # noqa: S606
         except OSError as e:
-            self._status("无法打开文件夹：%s" % e.strerror, theme.WARN)
+            self._status("打不开模型目录：%s" % e, theme.WARN)
 
-    def _lib_new_case(self, iid, path, name):
-        """用素材建新算例：选位置 → 复制 vsp3 → 反解 → 落到参数页。"""
+    def _lib_add_model(self):
+        """新增模型：选一个 .vsp3 → 复制进用户模型目录 → 刷新列表。"""
+        path, _flt = QFileDialog.getOpenFileName(
+            self, "新增模型（选择 .vsp3 文件）", self._last_dir(),
+            "OpenVSP 工程 (*.vsp3);;所有文件 (*.*)")
+        if not path:
+            return
+        r = self._call("library.addModel", {"path": path})
+        if r is None:
+            return
+        self._remember_dir(os.path.dirname(path))
+        self._refresh_models()
+        self.library.select_model(r.get("id") or "")
+        skipped = len(r.get("skipped") or [])
+        self._status(
+            "已加入模型库：%s（识别 %d 个部件%s）" % (
+                r.get("name") or "", r.get("parts_found") or 0,
+                "，跳过 %d 件" % skipped if skipped else ""),
+            theme.OK if (r.get("parts_found") or 0) else theme.WARN)
+        for line in (r.get("notes") or [])[:3]:
+            self.data.append_log("info", "新增模型：%s" % line)
+        if not (r.get("parts_found") or 0):
+            dialogs.warn(
+                self, "模型已加入，但没识别出部件",
+                "文件已复制进模型库，但反解没有识别出可用部件。",
+                "常见原因：文件里只有自定义放样/叠层几何，或者不是 OpenVSP 工程。")
+
+    def _lib_remove_model(self, mid):
+        """移出自定义模型（内置机型不允许删）。"""
+        if not dialogs.ask(
+                self, "移出模型库",
+                "把这一份从模型库删掉（含复制进来的 .vsp3 与配置）。",
+                "内置机型不受影响，你原来放 .vsp3 的位置也不会被动。",
+                yes_text="移出", no_text="取消", default_yes=False,
+                danger=True):
+            return
+        r = self._call("library.removeModel", {"id": mid})
+        if r is None:
+            return
+        if not r.get("removed"):
+            self._status(r.get("reason") or "移出失败", theme.WARN)
+            return
+        self._refresh_models()
+        self._status("已从模型库移出", theme.OK)
+
+    def _lib_load_model(self, tid, name):
+        """模型库载入机型：反解进内存，标题显示「未保存」，落盘等保存时再说。"""
         if not self._confirm_discard():
             return
-        base = QFileDialog.getExistingDirectory(self, "选择算例存放位置", self._last_dir())
-        if not base:
-            return
-        safe = safe_dirname(name or "素材算例")
-        target = os.path.join(base, safe)
-        if os.path.isdir(target) and os.listdir(target):
-            if os.environ.get("FLYUI_NO_MODAL") != "1":
-                if QMessageBox.question(
-                        self, "目录非空",
-                        f"目录已存在且不为空：\n{target}\n\n"
-                        "继续会在其中写入新的 case.json 与核心 .vsp3"
-                        "（同名文件保留为 .bak）。是否继续？",
-                        QMessageBox.Yes | QMessageBox.No,
-                        QMessageBox.No) != QMessageBox.Yes:
-                    return
-        r = self._call("library.newCase",
-                       {"id": iid, "path": path, "name": safe, "target": target})
+        r = self._call("library.loadModel", {"id": tid, "name": name})
         if r is None:
             return
-        self._remember_dir(target)
-        self._push_recent(target)
         self._view_primed = False
-        self._status(f"已从素材新建算例：{r['name']}（{target}）", theme.OK)
+        self._mark_baseline()          # 刚载入 = 没改过（切下一个机型不该被问保存）
+        self._set_last_model(tid)
+        skipped = len(r.get("skipped") or [])
+        self._status(
+            "已载入模型：%s（%d 个部件%s）· 保存时再选目录" % (
+                r["name"], r.get("mapped") or 0,
+                "，跳过 %d 件" % skipped if skipped else ""),
+            theme.OK)
         self._refresh_all()
         self._build()
-        # 建完就该改参数了，不让用户再自己找一遍页面
+        # 载完就该改参数了，不让用户再自己找一遍页面
         self._set_function("params")
 
     # ---------------------------------------------------------------- 导出页
@@ -1480,15 +1581,16 @@ class MainWindow(QMainWindow):
     def _launch_openvsp(self, path):
         exe = self._openvsp_exe()
         if not exe:
-            QMessageBox.information(
+            dialogs.warn(
                 self, "找不到 OpenVSP",
-                "没有定位到 vsp.exe。可直接在 OpenVSP 里「File → Open」打开：\n"
-                f"{path}\n\n若希望一键打开，设置环境变量 FLYUI_OPENVSP_EXE 指向 vsp.exe。")
+                "没有定位到 vsp.exe。可直接在 OpenVSP 里「File → Open」打开：",
+                "%s\n\n若希望一键打开，设置环境变量 FLYUI_OPENVSP_EXE "
+                "指向 vsp.exe。" % path)
             return
         try:
             subprocess.Popen([exe, path])
         except OSError as e:
-            QMessageBox.warning(self, "启动失败", f"{exe}\n{e}")
+            dialogs.warn(self, "启动失败", f"{exe}\n{e}")
 
     def _reveal(self, path):
         try:
@@ -1537,6 +1639,7 @@ class MainWindow(QMainWindow):
         r = self._call("import.vsp3", {"path": path})
         if not r:
             return
+        self._mark_baseline()          # 刚导入 = 没改过
         self._remember_dir(path)
         self._view_primed = False
         self._refresh_all()
@@ -1571,6 +1674,7 @@ class MainWindow(QMainWindow):
         msg.setInformativeText(blocks[0])
         msg.setDetailedText("\n\n".join(blocks[1:]) if len(blocks) > 1 else "")
         msg.setStandardButtons(QMessageBox.Ok)
+        msg.button(QMessageBox.Ok).setText("知道了")
         if os.environ.get("FLYUI_NO_MODAL") == "1":
             return
         msg.exec()
@@ -1693,10 +1797,11 @@ class MainWindow(QMainWindow):
         任务在跑时不能直接丢：用户连改两个参数，第二次的那次重建会被吞掉，
         界面停在"改完但没重算"的状态。这里记一个标记，等本次结束再补一次。
         """
-        if self._pending_task is None:
-            QTimer.singleShot(300, self._build)
-        else:
+        if self._pending_task is not None:
+            # 正在重建：记一笔，等这次结束再补一次（不并发起第二个任务）
             self._build_again = True
+            return
+        self._build_timer.start()      # 重新计时：连续改动只重建一次
 
     # ---------------------------------------------------------------- 撤销 / 复制
 
@@ -1743,6 +1848,11 @@ class MainWindow(QMainWindow):
             self._status(f"定位到：{comp['name']}", theme.ACCENT)
 
     def _build(self):
+        if self._pending_task is not None:
+            # 上一次还在跑：不要并发。并发会覆盖 _pending_task，
+            # 上一次的 finished 就没人处理（进度条卡住 / 旧网格）。
+            self._build_again = True
+            return
         self.params.clear_invalid()
         r = self._call("model.build", {})
         if not r:
@@ -1934,6 +2044,11 @@ class MainWindow(QMainWindow):
         cid = self._current_cid()
         comp = next((c for c in state["components"] if c["id"] == cid), None)
         self.params.sync_component(comp, self._param_marks_for(cid, comp))
+        if not state["components"]:
+            # 空白画布：别只是"未选择部件"，告诉用户下一步去哪（2026-11-14）
+            self.params.show_empty(
+                "空白画布",
+                "从「模型」页载入机型，或点「＋ 添加部件」自己搭。")
         # 质量属性录入跟着选中部件走（它是"当前部件"的属性，不是整机的）
         self.data.mass_panel.set_component(comp)
         # 截面高亮跟着当前选中的截面走（重建后位置也可能变了）
@@ -2265,15 +2380,18 @@ class MainWindow(QMainWindow):
 
     def _about(self):
         be = self.badge_backend.text() if hasattr(self, "badge_backend") else ""
-        QMessageBox.about(
+        # 不用 QMessageBox.about：它的按钮同样是英文「OK」（本机无 Qt 翻译文件）
+        dialogs.info(
             self, "关于 FlyUI Studio",
             "<h3>FlyUI Studio 0.2.1（M2 参数化 + 文件互通）</h3>"
             "<p>三类部件参数面板 · 实时重建 · 质量属性录入 · 越界与穿模粗判 · "
             "撤销重做 · .vsp3 导入导出 · 授权骨架。</p>"
-            f"<p style='color:{theme.WARN}'>几何后端：{be or '未知'}。<br>"
+            "<p style='color:%s'>几何后端：%s。<br>"
             "面积 / 体积 / 质量由 OpenVSP 内核计算，方可作为工程结论；"
             "解析预览后端仅用于链路自检。<br>"
-            "质量属性默认均质假设，未含内部结构、设备与载荷。</p>")
+            "质量属性默认均质假设，未含内部结构、设备与载荷。</p>"
+            % (theme.WARN, be or "未知"),
+            ok_text="关闭")
 
     def _show_commands(self):
         res = self.engine.call("app.commands")
@@ -2285,6 +2403,8 @@ class MainWindow(QMainWindow):
         d.setWindowTitle("命令清单")
         d.setText(f"已注册 {len(lines)} 条命令")
         d.setDetailedText("\n".join(lines))
+        d.setStandardButtons(QMessageBox.Ok)
+        d.button(QMessageBox.Ok).setText("知道了")
         d.exec()
 
     # ---------------------------------------------------------------- 事件
@@ -2357,6 +2477,12 @@ class MainWindow(QMainWindow):
                         self._status("几何已生成，但视图加载失败", theme.WARN)
                     self._reload_previews()
                 self._refresh_all()
+                if not res.get("components"):
+                    # 空白画布：别报"重建完成 · 0 面 · 长 0.00 m"，那看着像出错
+                    self._status("空白画布 · 还没有部件（从「模型」页载入机型，"
+                                 "或点「＋ 添加部件」）", theme.TEXT_DIM)
+                    self.lbl_rev.setText(f"revision {res.get('revision')}")
+                    return
                 st = res.get("stats", {}).get("envelope", {})
                 mass = res.get("mass") or {}
                 it = res.get("interference") or {}
@@ -2389,15 +2515,22 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, ev):
         case = self.engine.case
-        if case is not None and case.revision != case.saved_revision and case.source_path:
-            r = QMessageBox.question(self, "尚未保存",
-                                     "算例有未保存的修改，是否保存后退出？",
-                                     QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel)
-            if r == QMessageBox.Cancel:
+        # 未保存就退出要提醒——**包括还没保存过的新模型**（source_path 为空）。
+        # 以前只看 case.source_path，导致"载入模型改了参数直接关"一声不响地丢。
+        if self._has_unsaved_work():
+            r = dialogs.ask_save(
+                self, "尚未保存",
+                "「%s」有未保存的修改，是否保存后退出？" % case.name,
+                "选「不保存」＝直接丢弃这些修改，下次打开是空白画布"
+                "（不会恢复成现在的样子）。")
+            if r == "cancel":
                 ev.ignore()
                 return
-            if r == QMessageBox.Save:
-                self._save_case(False)
+            if r == "save" and self._save_case(False) is False:
+                ev.ignore()          # 保存失败/用户取消选目录 → 不退出
+                return
+        # 无论存没存，退出都清掉旧草稿文件：磁盘上不留"上次状态"。
+        self._wipe_session_draft()
         # 预览窗是独立顶层窗口，主窗口关闭时要一并回收，否则会留下孤儿窗口
         for w in list(self._previews.values()):
             w.close()

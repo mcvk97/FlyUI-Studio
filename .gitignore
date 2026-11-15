@@ -68,3 +68,12 @@ src/v0.2/flyui/tools/probe_*_result.json
 
 # 运行期备份（2026-11-08）
 /case.json.bak
+
+# ---- 内置机型模板（产品资产，必须入库）----
+# 上面 *.vsp3 是"可重建的二进制几何产物"的整体排除；模型库这 5 份是**素材**，
+# clone 下来没有它们模型库就是空的，所以要单独放行。
+!src/v0.2/flyui/assets/templates/*.vsp3
+!src/v0.2/flyui/assets/templates/*.png
+
+# 原始素材解压目录（逆向用，体积大，不入库）
+/Model/

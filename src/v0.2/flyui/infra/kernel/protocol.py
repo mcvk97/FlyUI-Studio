@@ -22,6 +22,7 @@ CMD_MASSPROP = "massprop"  # 建模 + MassProp（质量/体积/惯量）
 CMD_CLEARANCE = "clearance"  # 逐对最小间距（ComputeMinClearanceDistance）
 CMD_EXPORT = "export"      # 整机建模 → 写 .vsp3（派生物）
 CMD_IMPORT = "import"      # 读 .vsp3 → 中性几何描述（供上层反解）
+CMD_MEASURE = "measure"    # 读 .vsp3 → 逐件体积（模板验收的基准量）
 CMD_SHUTDOWN = "shutdown"  # 主动退出（正常关闭时用）
 
 # ---- 错误码 ----

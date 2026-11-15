@@ -48,6 +48,7 @@ class JsonCaseRepository:
         case = Case.from_dict(data)
         case.source_path = os.path.dirname(fp)
         case.saved_revision = case.revision
+        case.mark_baseline()
         return case
 
     def _read(self, fp):
@@ -86,6 +87,7 @@ class JsonCaseRepository:
         case = Case.from_dict(data)
         case.source_path = os.path.dirname(fp)
         case.saved_revision = case.revision
+        case.mark_baseline()
         self.save(case, case.source_path)
         return case
 

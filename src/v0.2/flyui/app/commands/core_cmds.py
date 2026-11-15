@@ -52,6 +52,7 @@ def cmd_case_new(ctx, name, template, path):
     ctx.case = case
     _undo(ctx).clear()               # 换算例后旧撤销栈无意义，留着会撤销到另一个算例
     ctx.bump_revision()
+    case.mark_baseline()             # 刚建出来 = 没改过
     vsp3 = {"written": False, "skipped": "not_saved"}
     if path:
         target = os.path.abspath(path)
@@ -110,6 +111,7 @@ def _save(ctx, path):
     repo.save(ctx.case, path)
     ctx.case.saved_revision = ctx.case.revision
     ctx.case.source_path = path
+    ctx.case.mark_baseline()      # 存完 = 没改过
 
 
 def _write_core_vsp3(ctx, case, path=None, *, force=False):
@@ -209,6 +211,7 @@ def cmd_case_open(ctx, path):
             ctx.log("warn", "当前几何后端不支持反解 .vsp3，已按 case.json 打开")
 
     ctx.case = case
+    case.mark_baseline()             # 刚打开 = 没改过
     _undo(ctx).clear()
     for note in merge_notes:
         ctx.log("warn" if note.get("kind") in ("conflict", "error", "missing")
@@ -361,6 +364,7 @@ def cmd_case_save_as(ctx, path):
 def cmd_case_recover(ctx, path):
     case = _repo(ctx).recover(path)
     ctx.case = case
+    case.mark_baseline()
     _undo(ctx).clear()
     ctx.emit("case.opened", case.summary())
     return {"id": case.id, "revision": case.revision}
@@ -412,7 +416,10 @@ def cmd_model_state(ctx):
             "mass": ctx.case.mass_view(c),
         })
     return {"components": comps, "revision": ctx.case.revision,
-            "connections": [dict(x) for x in ctx.case.connections]}
+            "connections": [dict(x) for x in ctx.case.connections],
+            # 模板自带的相交（部件名对），界面用来把这类干涉显示成"已知"而不是红点
+            "known_pairs": [list(p) for p in ctx.case.known_pairs],
+            "name": ctx.case.name, "source_path": ctx.case.source_path}
 
 
 @command("model.add", summary="添加部件",
@@ -765,7 +772,34 @@ def _build_worker(ctx, progress):
     _ensure_ctx(ctx)
     """异步执行的几何构建。注意：在任务线程里跑，不得触碰 UI。"""
     t0 = time.time()
+    # 分段计时（2026-11-15）：重建慢的时候要能看出是内核慢还是上层慢，
+    # 结果里带 `timing`（界面不显示，验收与性能回归读它）。
+    _t = [time.time()]
+    timing = {}
+
+    def _mark(name):
+        now = time.time()
+        timing[name] = round((now - _t[0]) * 1000, 1)
+        _t[0] = now
+
     progress(5, "读取参数")
+    # 空白画布（一个部件都没有）：内核会直接拒绝（"算例里没有任何部件"），
+    # 用户刚打开软件就是这种状态，不该看到「重建失败」。这里给一份空结果，
+    # 视图与面板正常清空即可（2026-11-14 启动改为空白画布后补的）。
+    if not ctx.case.components:
+        return {
+            "revision": ctx.case.revision, "input_revision": ctx.case.revision,
+            "verification": "unverified", "origin": "software_computed",
+            "backend": "none",
+            "stats": {"bbox": {}, "envelope": {}, "triangles": 0,
+                      "per_comp": [], "origin": "software_computed"},
+            "mass": {"components": [], "total_mass_kg": 0.0, "cg": None},
+            "readback": {}, "param_missed": {},
+            "interference": {"issues": [], "error_count": 0, "warn_count": 0},
+            "warnings": [], "elapsed_ms": round((time.time() - t0) * 1000, 2),
+            "components": [], "mesh_path": None,
+            "check": {"counts": {"blocking": 0}, "items": []},
+        }
     backend = (ctx.config or {}).get("geometry_backend")
     if backend is not None:
         progress(30, "生成网格（%s）" % backend.name)
@@ -778,6 +812,7 @@ def _build_worker(ctx, progress):
         progress(30, "生成网格")
         meshes, stats = build_case(ctx.case)
 
+    _mark("geometry")
     progress(70, "质量属性")
     comps = [c for c in ctx.case.components if c.role in GEOM_ROLES]
     pairs = list(zip(comps, meshes))
@@ -789,9 +824,11 @@ def _build_worker(ctx, progress):
         except Exception as e:                   # 质量属性算不出来不能拖垮重建
             mass = {"error": f"{type(e).__name__}: {e}", "components": [],
                     "total_mass_kg": 0.0, "cg": [0, 0, 0]}
+    _mark("mass")
     progress(85, "穿模粗判")
     bboxes = {c.id: m.bbox() for c, m in pairs}
     interference = check_interference_all(ctx.case, bboxes)
+    _mark("interference")
 
     progress(90, "汇总几何")
     base_rev = getattr(ctx, "base_revision", ctx.case.revision)
@@ -827,6 +864,7 @@ def _build_worker(ctx, progress):
             for c, m in pairs
         ],
         "mesh_path": None,
+        "timing": timing,
     }
     # 轻量校验（需求书 §4.5：重建后自动跑基础几何量 + 规则库，不含表面采样）。
     # 单独 try：校验算不出来不该让这次重建白跑——几何已经建好了，
@@ -846,10 +884,12 @@ def _build_worker(ctx, progress):
         result["check"] = {"error": f"{type(e).__name__}: {e}"}
         ctx.log("warn", f"轻量校验未完成：{type(e).__name__}: {e}")
     # 网格落盘（供视图加载）
+    _mark("check")
     io = (ctx.config or {}).get("mesh_io")
     if io is not None:
         path = io.write_obj(meshes, ctx.case.revision)
         result["mesh_path"] = path
+    _mark("write_obj")
     progress(100, "完成")
     return result
 
@@ -1107,6 +1147,7 @@ def cmd_import_vsp3(ctx, path, save_to):
     ctx.case = case
     _undo(ctx).clear()
     ctx.bump_revision()
+    case.mark_baseline()             # 刚导入 = 没改过
     if save_to:
         # 导入建包（FR-PRJ-03②）：把源文件**复制**成核心 vsp3，而不是反解后重建。
         # 反解是有损的，重建会把用户文件里的细节（自定义曲线、非 NACA 翼型）抹掉，
@@ -1173,6 +1214,7 @@ def _restore(ctx, snapshot, label):
     case.revision = old.revision
     ctx.case = case
     ctx.bump_revision()
+    case.mark_baseline()
     ctx.emit("case.opened", case.summary())
     ctx.emit("model.changed", {"reason": "restore", "revision": ctx.revision})
     ctx.log("info", f"已恢复：{label}")

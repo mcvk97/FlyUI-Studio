@@ -57,6 +57,9 @@ def main():
     win.resize(1500, 950)
     win.show()
     pump(app, 0.6)
+    from tools._fixture import ensure_aircraft
+    ensure_aircraft(win, eng)      # 启动是空白画布，验收要先有一架飞机
+    pump(app, 1.6)
 
     params = win.params
     # 选中机身（树里第一个部件）
@@ -132,13 +135,15 @@ def main():
     check("改第2站位宽度 → 下发 sec2_width",
           any(k == "sec2_width" for k, _ in got), f"got={got[:4]}")
 
-    # ---------- 4b) 机头/机尾端截面页签（2026-11-08） ----------
+    # ---------- 4b) 端截面页签（2026-11-14 起统一编号：0=机头 … n+1=机尾） ----------
     labels = [b.text() for b in sec._tabs]
     n_sec = int(sec._comp["params"].get("sec_count", 3))
-    check("机身页签含「机头」「机尾」，共 截面数+2 个",
-          labels[:1] == ["机头"] and labels[-1:] == ["机尾"]
-          and len(labels) == n_sec + 2,
+    check("机身页签按 0…n+1 连续编号，共 截面数+2 个",
+          labels == [str(i) for i in range(n_sec + 2)],
           f"页签={labels}")
+    check("页签说明行写清 0=机头 / n+1=机尾",
+          str(n_sec + 1) in sec.lbl_legend.text() and "机头" in sec.lbl_legend.text(),
+          sec.lbl_legend.text())
     # 机头默认形状是「点」→ 没有尺寸字段；切椭圆后应出现宽/高
     fus_tab = 0
     sec._select(0)

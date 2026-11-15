@@ -237,7 +237,7 @@ def aero_reference(case, mass_kg=None):
 def _tail_volume(case, s_ref, mac, span):
     """尾容量系数：V_H = S_ht·l_ht /(S_w·c̄)，V_V = S_vt·l_vt /(S_w·b)。
 
-    力臂取部件参数里的 arm（相对主翼气动中心），与内核建模同一口径；
+    力臂 = 尾翼 1/4 弦位置 − 主翼 1/4 弦位置（由两侧 x_pos 现场算）；
     展向尺寸取 span、height 中非零的那个（垂尾只有 height）。
     没有对应部件就给 None，规则库自动跳过该条。
     """
@@ -247,8 +247,17 @@ def _tail_volume(case, s_ref, mac, span):
         return s * (float(p.get("root_chord", 0) or 0)
                     + float(p.get("tip_chord", 0) or 0)) / 2.0
 
+    # 力臂不再是个参数（2026-11-14 改成绝对 X）：按
+    # 「尾翼气动中心 − 主翼气动中心」现场算，与 V_H/V_V 的定义一致。
+    wing = next((c for c in case.components if c.role == "main_wing"), None)
+    wing_ac = (float(wing.params.get("x_pos", 0) or 0)
+               + 0.25 * float(wing.params.get("root_chord", 0) or 0)) if wing else 0.0
+
     def arm(c):
-        return float(c.params.get("arm", 0) or 0)
+        p = c.params
+        tail_ac = (float(p.get("x_pos", 0) or 0)
+                   + 0.25 * float(p.get("root_chord", 0) or 0))
+        return tail_ac - wing_ac
 
     ht = next((c for c in case.components if c.role == "htail"), None)
     vt = next((c for c in case.components if c.role == "vtail"), None)

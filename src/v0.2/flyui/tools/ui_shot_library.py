@@ -1,4 +1,4 @@
-"""模型库页面截图（开发/评审用）：造两份素材，选一行，抓整窗。
+"""模型库页面截图（开发/评审用）：内置机型 + 一份"我的模型"，抓整窗。
 
 跑法：
     cd D:\\FlyUI\\src\\v0.2\\flyui
@@ -42,40 +42,50 @@ def pump(app, seconds=0.5):
 def main():
     os.makedirs(SHOTS, exist_ok=True)
     tmp = tempfile.mkdtemp(prefix="flyui-libshot-")
-    lib_path = os.path.join(tmp, "library.json")
-    os.environ["FLYUI_LIBRARY"] = lib_path          # 不碰用户真实模型库
+    # 用户模型目录指到临时目录：截图里那份"我的模型"不能留在真实模型库里
+    os.environ["FLYUI_MODELS"] = os.path.join(tmp, "models")
 
     app = init_app([], "dark")
     eng = Engine(workdir=os.path.join(SHOTS, "work_pages"))
 
-    # 造素材：一份真 vsp3，复制成两个机型名
-    src = os.path.join(tmp, "源算例")
-    eng.call("case.new", {"name": "源算例", "template": "ga", "path": src})
-    mats = os.path.join(tmp, "素材库", "通用飞机")
-    os.makedirs(mats, exist_ok=True)
-    for name in ("单发上单翼 四座", "双发通用机 六座"):
-        shutil.copy2(os.path.join(src, "源算例.vsp3"),
-                     os.path.join(mats, name + ".vsp3"))
-    with open(lib_path, "w", encoding="utf-8") as f:
-        json.dump({"version": 1, "dirs": [os.path.join(tmp, "素材库")], "index": {}},
-                  f, ensure_ascii=False, indent=2)
-    eng.library._data = None
-    eng.ctx.config["library"] = eng.library
+    # 造一份"用户自己上传"的模型：拿内置的 f16 复制成一个新名字
+    src = os.path.join(ROOT, "assets", "templates", "f16.vsp3")
+    if os.path.isfile(src):
+        os.makedirs(os.environ["FLYUI_MODELS"], exist_ok=True)
+        dst = os.path.join(os.environ["FLYUI_MODELS"], "我的验证机.vsp3")
+        shutil.copy2(src, dst)
+        with open(os.path.join(os.environ["FLYUI_MODELS"], "我的验证机.json"),
+                  "w", encoding="utf-8") as f:
+            json.dump({"id": "我的验证机", "name": "我的验证机", "unit": "ft",
+                       "category": "我的模型",
+                       "summary": "从 f16.vsp3 复制过来的一份，用来验证自定义模型入口。"},
+                      f, ensure_ascii=False, indent=2)
 
     win = MainWindow(eng, enable_3d=False)
     win.resize(1500, 950)
     win.move(10, 10)
     win.show()
     pump(app, 2.0)
+    from tools._fixture import ensure_aircraft
+    ensure_aircraft(win, eng)      # 启动是空白画布，验收要先有一架飞机
+    pump(app, 1.6)
 
     win._on_function("model")
+    win.library.show_models(win.library._models,
+                            model_dir=os.environ["FLYUI_MODELS"])
     pump(app, 0.8)
-    win.grab().save(os.path.join(SHOTS, "layout_model_empty.png"))
-
-    win.library.table.selectRow(0)
-    pump(app, 2.5)                       # 等反解 + 详情回填
+    win.library.lst.setCurrentRow(0)
+    pump(app, 0.8)
     win.grab().save(os.path.join(SHOTS, "layout_model.png"))
     print("saved layout_model.png")
+
+    # 再来一张"选中自定义模型"的样子
+    n = win.library.lst.count()
+    if n:
+        win.library.lst.setCurrentRow(n - 1)
+        pump(app, 0.8)
+        win.grab().save(os.path.join(SHOTS, "layout_model_custom.png"))
+        print("saved layout_model_custom.png")
     print("done")
 
 

@@ -60,11 +60,21 @@ def _adopt_streams():
             pass
 
 
-def _log_exception(exc_text):
+def _log_exception(exc_text, tag="应用异常"):
+    """写崩溃日志。**必须带时间和版本**：用户报"闪退"时，光有堆栈没法定位
+    是哪一次、哪个版本（2026-11-15 加）。"""
     path = os.path.join(log_dir(), "crash.log")
+    import datetime
+    try:
+        from core.model.case import APP_VERSION
+    except Exception:                                    # noqa: BLE001
+        APP_VERSION = "?"
     try:
         with open(path, "a", encoding="utf-8") as f:
             f.write("\n" + "=" * 70 + "\n")
+            f.write("[%s] %s · FlyUI %s\n"
+                    % (datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                       tag, APP_VERSION))
             f.write(exc_text)
     except OSError:
         return None

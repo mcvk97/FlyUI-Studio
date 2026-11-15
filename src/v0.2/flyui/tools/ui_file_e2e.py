@@ -86,6 +86,9 @@ def main():
     win = MainWindow(eng, enable_3d=False)
     win.show()
     pump(win)
+    from tools._fixture import ensure_aircraft
+    ensure_aircraft(win, eng)      # 启动是空白画布，验收要先有一架飞机
+    pump(win)
 
     try:
         # ---- 1 启动状态：标题含算例名、无未保存标记 ----

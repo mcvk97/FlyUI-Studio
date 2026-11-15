@@ -27,6 +27,29 @@ DEFAULT_TIMEOUT = 30.0          # 单次调用上限；M0 实测一次建模 0.5
 BOOT_TIMEOUT = 40.0             # 冷启动：3.9 + OpenVSP 导入约 0.2~1.5 s，留足余量
 
 
+def _note_kernel_event(text):
+    """内核进程异常时往 crash.log 记一行。
+
+    用户说的"闪退"有时候不是界面崩了、而是**内核进程死了**（OpenVSP 的
+    C++ 层 segfault）。那种情况 Python 异常钩子抓不到，只能在这里落盘，
+    否则事后完全无从查起（2026-11-15）。
+    """
+    import datetime
+    import os
+    base = os.environ.get("LOCALAPPDATA") or os.path.join(
+        os.path.expanduser("~"), ".local", "state")
+    d = os.path.join(base, "FlyUI Studio", "logs")
+    try:
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "crash.log"), "a", encoding="utf-8") as f:
+            f.write("\n" + "=" * 70 + "\n")
+            f.write("[%s] 内核事件：%s\n"
+                    % (datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                       text))
+    except OSError:
+        pass
+
+
 class KernelError(Exception):
     def __init__(self, code, message, fix="", detail=None):
         self.code = code
@@ -217,6 +240,7 @@ class KernelClient:
                 self._send(req)
             except (BrokenPipeError, OSError):
                 self.kill()
+                _note_kernel_event("发送请求时管道断开（cmd=%s）" % cmd)
                 raise KernelError(P.E_KERNEL_CRASH, "内核进程已断开", "正在尝试重启")
 
             limit = timeout or self.timeout
@@ -234,6 +258,7 @@ class KernelClient:
 
                 if resp is None:
                     self.kill()
+                    _note_kernel_event("内核进程意外退出（cmd=%s）" % cmd)
                     raise KernelError(P.E_KERNEL_CRASH,
                                       "内核进程意外退出",
                                       "已自动重启内核，可从上次状态继续")
@@ -372,6 +397,29 @@ class KernelSupervisor:
             try:
                 self.ensure()
                 return self.client.call(P.CMD_IMPORT, timeout=timeout, path=path)
+            except KernelError as e:
+                last = e
+                self.last_error = e
+                if e.code in (P.E_KERNEL_CRASH, P.E_KERNEL_TIMEOUT) and attempt == 0:
+                    self.restarts += 1
+                    self._on_event("kernel.restarting", {"reason": e.message})
+                    continue
+                raise
+        raise last
+
+    def measure_vsp(self, path, keep=None, timeout=None):
+        """读 .vsp3 → 逐件体积（原模型口径）。
+
+        反解只能"按参数模型再建一遍"，要判断建得像不像，就得先拿到
+        **原文件自己的**逐件体积作基准；这个量只能在内核里跑 CompGeom 得到。
+        `keep` 只量列出的件（模板保留清单），其余先隐藏。
+        """
+        last = None
+        for attempt in range(2):
+            try:
+                self.ensure()
+                return self.client.call(P.CMD_MEASURE, timeout=timeout, path=path,
+                                        keep=list(keep or []))
             except KernelError as e:
                 last = e
                 self.last_error = e

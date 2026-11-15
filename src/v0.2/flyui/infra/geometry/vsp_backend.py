@@ -244,6 +244,10 @@ class VspGeometryBackend:
         """读 .vsp3 → 中性几何描述。映射成参数模型是上层的事。"""
         return self.sup.import_vsp(path)
 
+    def measure_vsp3(self, path, keep=None):
+        """读 .vsp3 → 逐件体积。模板/素材"像不像"的基准量，只有内核算得出。"""
+        return self.sup.measure_vsp(path, keep=keep)
+
     def shutdown(self):
         try:
             self.sup.stop()

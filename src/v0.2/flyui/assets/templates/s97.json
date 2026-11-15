@@ -1,0 +1,84 @@
+{
+  "id": "s97",
+  "name": "S-97 Raider 复合直升机",
+  "file": "s97.vsp3",
+  "unit": "m",
+  "category": "旋翼机 · 复合构型",
+  "summary": "共轴刚性旋翼复合直升机，机身 4 段站位、平尾 + 垂尾 + 尾桨。",
+  "parts": [
+    {
+      "geom": "Fuselage",
+      "role": "fuselage",
+      "name": "机身"
+    },
+    {
+      "geom": "Horizon_Tail",
+      "role": "htail",
+      "name": "平尾"
+    },
+    {
+      "geom": "Vertical_Tail",
+      "role": "vtail",
+      "name": "垂尾"
+    },
+    {
+      "geom": "Tail_Rotor",
+      "role": "propeller",
+      "name": "尾桨"
+    },
+    {
+      "geom": "Main_Rotor1",
+      "role": "propeller",
+      "name": "主旋翼（上）"
+    },
+    {
+      "geom": "Main_Rotor2",
+      "role": "propeller",
+      "name": "主旋翼（下）"
+    }
+  ],
+  "skip": [
+    {
+      "geom": "WingFin",
+      "why": "腹鳍：向下的翼面，现有垂尾只能向上建模"
+    },
+    {
+      "geom": "Rotor_fair",
+      "why": "旋翼整流罩：翼面类整流件，不参与承力外形"
+    },
+    {
+      "geom": "RotorHub1",
+      "why": "旋翼毂（Ellipsoid），现有部件类型不支持"
+    },
+    {
+      "geom": "RotorHub2",
+      "why": "旋翼毂（Ellipsoid），现有部件类型不支持"
+    }
+  ],
+  "notes": "本模型按米建模，无需换算。共轴主旋翼按螺旋桨件建模，并用「桨盘倾角=90°」还原水平桨盘（2026-11-14 起支持）；旋翼的扭转/桨尖后掠仍无参数可调，属 V1.5 范围。旋翼毂与整流罩为未开发类型，已跳过——所以整机高度比原型低约 9%（毂罩那一段没建）。",
+  "envelope": {
+    "length": 11.2768,
+    "span": 10.3536,
+    "height": 3.0658
+  },
+  "tolerance": {
+    "envelope": 0.03,
+    "why": "跳过的旋翼毂与整流罩占机身高度的 9%（3.07 → 3.13 m），其余方向 0.1%/0.02%",
+    "volume": 0.08,
+    "volume_why": "逐件体积：机身 7.4%、垂尾 6.3% —— 机身是超椭圆（已带方度指数）+ 端部退化截面，垂尾用自定义翼型文件。"
+  },
+  "intersections": [
+    [
+      "机身",
+      "尾桨"
+    ],
+    [
+      "垂尾",
+      "主旋翼（上）"
+    ],
+    [
+      "垂尾",
+      "主旋翼（下）"
+    ]
+  ]
+}

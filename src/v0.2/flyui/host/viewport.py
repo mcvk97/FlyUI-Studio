@@ -1133,7 +1133,13 @@ class MeshViewport(QWidget):
         if tuple(self._render_window.GetSize()) != (w, h):
             self._render_window.SetSize(w, h)
 
-    def render(self):
+    def render(self, force=False):
+        # 隐藏/零尺寸时不必渲染：两个 QVTK 视口一起刷会抢 OpenGL 上下文
+        # （现场日志里成片的 wglMakeCurrent code 2004），重建连发时更明显。
+        # 不可见的窗口渲染出来也没人看，直接跳过（2026-11-15）。
+        if not force and (not self.isVisible() or self.width() <= 1
+                          or self.height() <= 1):
+            return
         if self._enabled and self._render_window is not None:
             # Render() 会自动按 layer 顺序渲染所有 renderer（SetNumberOfLayers(2)
             # 之后角标层也会画）。**不能用 RenderAllLayers**：vtkWin32OpenGLRenderWindow

@@ -89,6 +89,10 @@ class ParamSpec(NamedTuple):
     impact: str = ""
     kind: str = "num"
     choices: tuple = ()
+    # kind="choice" 但允许手输（2026-11-14 用户确认：翼型要支持任意 NACA 四位）。
+    # choices 从此只是**常用预设**，不再是白名单——模板要忠实还原原模型的
+    # 0005/0010/0015/0018 这些翼型，靠 4 个预设必然被替换掉。
+    free: bool = False
 
     @property
     def is_choice(self):
@@ -121,17 +125,17 @@ PARAM_SPECS = {
                   "相对机身基准线的安装角度", "总体参数",
                   "决定巡航时机身俯仰姿态，与平尾安装角需配套"),
         ParamSpec("airfoil", "翼型", "", 0, 0, "NACA 2412",
-                  "内置 NACA 四位翼型库", "总体参数",
+                  "NACA 四位翼型，可选预设也可手输", "总体参数",
                   "改变厚度与弯度：厚度影响内部容积，弯度影响零升力矩",
-                  kind="choice",
+                  kind="choice", free=True,
                   choices=("NACA 0012", "NACA 2412", "NACA 4412", "NACA 2415")),
         ParamSpec("x_pos", "X 位置（纵向）", "m", 0.0, 40.0, 3.30,
                   "翼根前缘距机头顶点的距离", "位置",
                   "机长变化时按比例跟随；改它等于整体前后移动机翼"),
-        ParamSpec("y_pos", "Y 位置（横向）", "m", -20.0, 20.0, 0.0,
-                  "整片机翼相对机身中心线的横向偏移", "位置",
-                  "对称布局恒为 0（左右各一、以机身中心线镜像）；"
-                  "给非 0 值会自动改为单侧翼并整体平移"),
+        # 「Y 位置（横向）」已删（2026-11-14 用户确认）：
+        # 主翼左右两片由**镜像**生成，平移 Y 只会让两半分开、中间裂缝
+        # （实测 span=11、y=2 时 Y 范围 -7.5~7.5，中间空 4 m）。
+        # 要双垂尾那种偏移件请用「垂尾」角色（它本来就单侧）。
         ParamSpec("z_pos", "Z 位置（垂向）", "m", -2.0, 3.0, -0.35,
                   "翼根高度（相对基准线）", "位置",
                   "决定上单翼 / 中单翼 / 下单翼，影响短舱离地间隙"),
@@ -155,19 +159,20 @@ PARAM_SPECS = {
         ParamSpec("incidence", "安装角", "deg", -6.0, 6.0, -1.0,
                   "相对机身基准线", "总体参数",
                   "与主翼安装角之差决定巡航配平所需的平尾偏度"),
-        ParamSpec("arm", "尾部力臂", "m", 1.0, 20.0, 4.20,
-                  "平尾气动中心到机翼气动中心的水平距离", "总体参数",
-                  "机长变化时按比例跟随；力臂过长会把平尾推出机尾"),
-        ParamSpec("y_pos", "Y 位置（横向）", "m", -20.0, 20.0, 0.0,
-                  "整片平尾相对机身中心线的横向偏移", "位置",
-                  "对称布局恒为 0；给非 0 值会自动改为单侧翼"),
+        # 「尾部力臂」已改为**绝对 X 位置**（2026-11-14 用户要求）：
+        # 力臂是"到主翼气动中心"的相对量，主翼一平移平尾就跟着走，
+        # 用户要的是"各管各的"。改成前缘绝对坐标后，改主翼不再影响平尾。
+        ParamSpec("x_pos", "X 位置（纵向）", "m", 0.0, 60.0, 7.63,
+                  "平尾根前缘距机头顶点的距离", "位置",
+                  "机长变化时按比例跟随；改它等于整体前后移动平尾"),
+        # 「Y 位置（横向）」已删：平尾同样是镜像件，见 main_wing 的说明。
         ParamSpec("z_pos", "Z 位置（垂向）", "m", -2.0, 3.0, 0.15,
                   "平尾高度", "总体参数",
                   "决定 T 尾 / 常规尾，影响垂尾受平尾下洗"),
         ParamSpec("airfoil", "翼型", "", 0, 0, "NACA 0012",
-                  "尾翼常用对称翼型", "总体参数",
+                  "NACA 四位翼型，可选预设也可手输", "总体参数",
                   "对称翼型零升力矩为零，配平更简单",
-                  kind="choice",
+                  kind="choice", free=True,
                   choices=("NACA 0012", "NACA 0009", "NACA 2412")),
     ],
     "vtail": [
@@ -183,25 +188,48 @@ PARAM_SPECS = {
         ParamSpec("sweep", "后掠角", "deg", -10.0, 60.0, 22.0,
                   "垂尾前缘后掠", "总体参数",
                   "影响垂尾气动中心高度与尾旋改出特性"),
-        ParamSpec("arm", "尾部力臂", "m", 1.0, 20.0, 4.40,
-                  "垂尾气动中心到机翼气动中心的水平距离", "总体参数",
-                  "机长变化时按比例跟随；力臂过长会把垂尾推出机尾"),
+        ParamSpec("x_pos", "X 位置（纵向）", "m", 0.0, 60.0, 7.78,
+                  "垂尾根前缘距机头顶点的距离", "位置",
+                  "机长变化时按比例跟随；与平尾各自独立"),
+        # 布局（2026-11-14）：垂尾可能是单片（常规）也可能是**左右对称两片**
+        # （双垂尾 / V 尾）。以前写死"关镜像"，双垂尾只能靠 y 偏移硬凑，
+        # 结果半片都建不出来（y 偏移写不进几何）。
+        ParamSpec("sym", "布局", "", 0, 0, "单侧",
+                  "单片垂尾还是左右对称两片", "总体参数",
+                  "「左右对称」= 以机身中心线镜像出另一片（双垂尾）；"
+                  "单片就选「单侧」",
+                  kind="choice", choices=("单侧", "左右对称")),
         ParamSpec("y_pos", "Y 位置（横向）", "m", -10.0, 10.0, 0.0,
-                  "整片垂尾相对机身中心线的横向偏移", "位置",
-                  "垂尾本身就是单侧件（不做镜像），± 值即左右双垂尾的位置"),
+                  "垂尾所在的横向位置", "位置",
+                  "单侧：整片垂尾的横向偏移（双垂尾机型给 ± 两个部件）；"
+                  "左右对称：镜像基准到中心线的距离"),
         ParamSpec("z_pos", "Z 位置（根部高度）", "m", -1.0, 2.0, 0.10,
                   "垂尾根部离基准线的高度", "位置",
                   "上移可避开平尾下洗，但增加整机高度"),
         ParamSpec("airfoil", "翼型", "", 0, 0, "NACA 0012",
-                  "垂尾常用对称翼型", "总体参数",
+                  "NACA 四位翼型，可选预设也可手输", "总体参数",
                   "对称翼型零升力矩为零",
-                  kind="choice",
+                  kind="choice", free=True,
                   choices=("NACA 0012", "NACA 0009")),
     ],
     "fuselage": [
         ParamSpec("length", "机身长度", "m", 1.0, 60.0, 8.50,
                   "机头顶点到机尾末端的总长", "总体参数",
                   "硬联动：机翼纵向位置、尾翼力臂、短舱纵向位置按比例跟随"),
+        # 2026-11-14：机身位置参数（用户对比 F-16 时提的"部件数不全"）。
+        # 以前删掉这一组是因为"改了包围盒不动"——**那是写错了模式**：
+        # OpenVSP 机身只有在 `Abs_Or_Relitive_flag=0`（相对模式）下才认 X_Location，
+        # 默认的绝对模式（1）对机身无效。实测 flag=0 + X_Location=10 → 包围盒 10..14。
+        # 有了位置，进气道/座舱盖/发动机吊挂这些"附属机身件"才摆得回机身中段。
+        ParamSpec("x_pos", "X 位置（纵向）", "m", -20.0, 60.0, 0.0,
+                  "机身原点（机头顶点）距整机基准的距离", "位置",
+                  "多机身件（机身/进气道/座舱盖）靠它各就各位"),
+        ParamSpec("y_pos", "Y 位置（横向）", "m", -10.0, 10.0, 0.0,
+                  "机身轴线相对对称面的横向偏移", "位置",
+                  "双机身布局用；单机身恒为 0"),
+        ParamSpec("z_pos", "Z 位置（垂向）", "m", -3.0, 6.0, 0.0,
+                  "机身轴线相对基准线的高度", "位置",
+                  "上单翼/背负式进气道这类布局会用到"),
         # 「最大宽度 / 最大高度」已删（2026-11-07 用户确认）：机身形面**完全由截面决定**，
         # 这两个数只当"给新截面铺初值的基准"，而它当参数存在时改了整体几何不动
         # （实测 1.15→4.00，包围盒恒 1.1500×1.5500），属于典型空转参数。
@@ -237,7 +265,9 @@ PARAM_SPECS = {
     # ⚠ 内核口径：PROP 的几何只在**首次 Update** 时按参数生成，之后改参数不重建；
     # 所以本软件每次都从零建模型（ClearVSPModel → 设参 → 一次 Update），天然正确。
     "propeller": [
-        ParamSpec("max_diameter", "螺旋桨直径", "m", 0.2, 10.0, 1.90,
+        # 上限 25 m（原 10）：直升机旋翼直径普遍 10~20 m（S-97 主旋翼 10.36、
+        # CH-53K 24 m），10 这个数会直接把旋翼夹小（2026-11-15）。
+        ParamSpec("max_diameter", "螺旋桨直径", "m", 0.2, 25.0, 1.90,
                   "桨叶扫掠圆的直径（半径 = 直径/2）", "总体参数",
                   "决定桨盘面积与离地间隙；短舱直径要与之匹配"),
         ParamSpec("num_blade", "叶片数", "片", 2, 12, 3,
@@ -249,6 +279,21 @@ PARAM_SPECS = {
         ParamSpec("precone", "预锥角", "deg", -15.0, 15.0, 0.0,
                   "桨叶相对旋转平面的前后倾角", "总体参数",
                   "用于调桨尖与机身的间距，会小幅改变桨盘轴向长度"),
+        # 桨盘朝向（2026-11-14）：一条参数救活/旋翼类模板（S-97、倾斜翼）。
+        # OpenVSP 的 PROP 原生桨盘在 Y-Z 平面（轴线沿 X = 螺旋桨朝前），
+        # 绕 Y 转 90° 才是水平桨盘（直升机旋翼）。实测包围盒
+        # (0.2, 3.11, 3.59) → (3.59, 3.11, 0.2)，与源文件 Y_Rotation 一致。
+        # 布局（2026-11-15）：源文件里的螺旋桨常是**镜像件**（JOBY 的三个桨
+        # Sym_Planar_Flag 都是 2，左右各一片）。以前写死单侧，翼展差 11.5%。
+        ParamSpec("sym", "布局", "", 0, 0, "单侧",
+                  "整桨只画一片，还是以机身中心线镜像出左右两片", "总体参数",
+                  "「左右对称」= 镜像（eVTOL 的翼尖桨、双侧推进桨）；"
+                  "单片就选「单侧」",
+                  kind="choice", choices=("单侧", "左右对称")),
+        ParamSpec("disc_tilt", "桨盘倾角", "deg", 0.0, 90.0, 0.0,
+                  "桨盘相对机身轴线的倾斜角", "总体参数",
+                  "0° = 竖直（螺旋桨朝前，固定翼用）；90° = 水平（旋翼朝上，"
+                  "直升机/eVTOL 用）。中间值可用于倾转旋翼"),
         ParamSpec("rotate", "首叶方位角", "deg", 0.0, 360.0, 0.0,
                   "第 1 片桨叶的周向位置", "总体参数",
                   "只改周向摆放，便于与机身/短舱对齐，不改尺寸"),
@@ -293,7 +338,8 @@ MATERIALS = {
 POSITION_CN = {"x_pos": "X 位置（纵向）",
                "y_pos": "Y 位置（横向）",
                "z_pos": "Z 位置（垂向）"}
-POSITION_KEYS_EXTRA = ("arm",)          # 力臂 = 纵向定位的另一种表达
+# 「力臂」(arm) 已并入 x_pos（2026-11-14），旧算例在 _drop_deprecated_params
+# 里换算成绝对 X，不留第二种纵向口径。
 
 
 def _normalize_param_groups():
@@ -302,8 +348,6 @@ def _normalize_param_groups():
         for spec in specs:
             if spec.key in POSITION_CN:
                 fixed.append(spec._replace(group="位置", cn=POSITION_CN[spec.key]))
-            elif spec.key in POSITION_KEYS_EXTRA:
-                fixed.append(spec._replace(group="位置"))
             else:
                 fixed.append(spec._replace(group="总体参数"))
         PARAM_SPECS[role] = fixed
@@ -372,8 +416,8 @@ class LinkRule(NamedTuple):
 
 LINK_RULES = (
     LinkRule(("fuselage", "length"),
-             (("main_wing", "x_pos"), ("htail", "arm"),
-              ("vtail", "arm"), ("pod", "x_pos")),
+             (("main_wing", "x_pos"), ("htail", "x_pos"),
+              ("vtail", "x_pos"), ("pod", "x_pos")),
              "机长变化 → 机翼/尾翼/短舱纵向位置按比例跟随"),
     LinkRule(("main_wing", "span"),
              (("pod", "y_pos"),),
@@ -582,7 +626,14 @@ SEG_COUNT_SPEC = {
     # 还会把机身长度算错。
     # 机身的"截面数"不在参数分组里出现——它直接在「截面编辑」区的标题行上，
     # 与截面列表放在一起（改数量要立刻看到截面数变化）。
-    "fuselage": ParamSpec("sec_count", "截面数", "", 3, 12, 3,
+    # 上限 24（原 12）：F-16 机身中间就有 11 个站位，12 这个数眼看要被顶住；
+    # 真实机型（轰炸机/运输机）机身站位常到 15~20，反解时被截断就是"少截面"。
+    # 下限仍是 3（2026-11-14 实测过放开到 1，反而更差）：
+    # F-16 座舱盖在源文件里只有 1 个中间截面，按 1 个重建时
+    # 机头点→单截面→机尾点 的三点放样会外鼓，体积差 17%；
+    # 补到 3 个中间截面反而贴着原形，差 3.97%。所以保留 3 作为下限，
+    # 「源截面数 < 3」的情况在反解里记 notes 说明。
+    "fuselage": ParamSpec("sec_count", "截面数", "", 3, 24, 3,
                            "沿机身长度排列几个控制截面（不含首尾两个尖头点）",
                            "截面编辑",
                            "改数量后每个截面可单独给宽高与形状；位置按等分排布，可拖动调整"),
@@ -631,6 +682,25 @@ FUSELAGE_COMMON_FIELDS = (
 # "高级"字段默认折叠，避免一屏几十个滑杆。
 FUSELAGE_SHAPE_FIELDS = {
     "点": (),
+    # 2026-11-14：通用机身截面（XS_GENERAL_FUSE）。F-16 这类机身的 11 个中间截面
+    # 全是这个类型——除了宽高，上下左右各有一条独立曲线，所以能做出"扁机身 + 边条"。
+    # 只开放 10 个主控参数：四组曲线各 40 多个细参数不摊到界面上，反解时按原值写入。
+    "通用": (
+        ("width", "宽", "m", 0.05, 20.0, "截面的最大宽度", False),
+        ("height", "高", "m", 0.05, 20.0, "截面的最大高度", False),
+        ("top_str", "上部丰满度", "", 0.0, 2.0,
+         "0=贴近顶部尖形，1=饱满（默认）", True),
+        ("bot_str", "下部丰满度", "", 0.0, 2.0, "0=扁平底，1=饱满", True),
+        ("low_str", "下侧丰满度", "", 0.0, 2.0, "下半部左右两侧的过渡", True),
+        ("up_str", "上侧丰满度", "", 0.0, 2.0, "上半部左右两侧的过渡", True),
+        ("corner_radius", "切角半径", "", 0.0, 1.0, "侧边与上下表面的过渡圆角", True),
+        ("max_width_loc", "最宽处位置", "", -1.0, 1.0,
+         "最宽处相对中心的高度比例，0=居中，负值偏下", True),
+        ("top_tan_angle", "顶部切线角", "deg", 0.0, 90.0,
+         "顶面在侧边的切线角：90=竖直过渡，越小越像边条", True),
+        ("bot_tan_angle", "底部切线角", "deg", 0.0, 90.0,
+         "底面在侧边的切线角：90=竖直过渡，越小越扁平", True),
+    ),
     "圆": (
         ("diameter", "直径", "m", 0.05, 20.0, "圆形截面的直径", False),
     ),
@@ -671,7 +741,7 @@ FUSELAGE_SHAPE_FIELDS = {
 # 它也是本轮新增的关键能力——此前机身只有"整体截面形状"一个选项，
 # 所有中间截面一起切，做不出真实的机身型面（座舱段方圆、尾段椭圆）。
 # 内核侧已实测：`ChangeXSecShape(sid, index, code)` 只改指定截面，其余不变。
-FUSELAGE_SECTION_SHAPES = ("椭圆", "圆", "圆角矩形", "超椭圆", "点")
+FUSELAGE_SECTION_SHAPES = ("椭圆", "通用", "圆", "圆角矩形", "超椭圆", "点")
 
 # 机身收缩曲线：只用于**给新截面铺初始宽高**，不再是可编辑参数。
 # 数值沿用删掉参数前的默认值（头部 0.18 / 尾部 0.30），所以默认构型外形不变。
@@ -741,6 +811,28 @@ def ensure_section_shape_fields(params, idx, shape, base=None):
 # 详见 infra/kernel/worker.py 的 _set_segment_airfoil。
 WING_SECTION_AIRFOILS = ("NACA 0012", "NACA 2412", "NACA 4412", "NACA 2415")
 
+# NACA 四位的定义域：弯度 1 位、弯度位置 1 位、厚度 2 位。
+# 用户手输时统一成 "NACA 2412" 这种带空格的大写形式，好歹让参数表整齐。
+NACA4_RE = re.compile(r"^\s*(?:NACA)?\s*(\d)\s*(\d)\s*(\d{2})\s*$", re.IGNORECASE)
+
+
+def normalize_airfoil(text):
+    """手输翼型 → (规范名, None) 或 (None, 错误说明)。
+
+    只认 NACA 四位：内核 `parse_naca4` 就是按弯度/弯度位置/厚度三个连续量
+    写进 OpenVSP 的 XSecCurve，别的系列（六系列、CST、翼型文件）没有对应
+    参数，收进来只会静默变形。
+    """
+    m = NACA4_RE.match(str(text or ""))
+    if not m:
+        return None, "翼型应写成 NACA 四位数字，例如 NACA 2412"
+    camber, loc, thick = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    if not (1 <= thick <= 40):
+        return None, "相对厚度应在 1 ~ 40 之间（写成两位，如 12 表示 12%）"
+    if camber == 0:
+        loc = 0        # 对称翼型没有弯度位置，拼出 "0412" 是不存在的型号
+    return "NACA %d%d%02d" % (camber, loc, thick), None
+
 
 def _fuselage_all_fields():
     """机身截面的全部字段名（公共 + 所有形状的并集）。
@@ -801,7 +893,8 @@ def _dynamic_spec(role, key, params=None):
             return ParamSpec(key, "第%d段翼型" % idx, "", 0, 0, "NACA 2412",
                              "该段使用的翼型", "第%d段" % idx,
                              "只影响第 %d 段的翼型，其余段不变" % idx,
-                             kind="choice", choices=WING_SECTION_AIRFOILS)
+                             kind="choice", choices=WING_SECTION_AIRFOILS,
+                             free=True)
         return None
     if role == "fuselage":
         for f, cn, unit, lo, hi, desc in FUSELAGE_COMMON_FIELDS:
@@ -846,7 +939,8 @@ def dynamic_rows(role, params):
               else FUSELAGE_COMMON_FIELDS if role == "fuselage" else ())
     unit_word = "段" if is_wing else "截面"
     for idx in range(1, n + 1):
-        def _row(f, cn, unit, lo, hi, desc, kind="num", choices=(), advanced=False):
+        def _row(f, cn, unit, lo, hi, desc, kind="num", choices=(), advanced=False,
+                 free=False):
             key = _section_key(role, idx, f)
             return {
                 "key": key, "cn": "第%d%s%s" % (idx, unit_word, cn),
@@ -855,6 +949,7 @@ def dynamic_rows(role, params):
                 "desc": desc, "group": "第%d%s" % (idx, unit_word),
                 "impact": "只影响第 %d %s，其余不变" % (idx, unit_word),
                 "kind": kind, "choices": list(choices), "advanced": advanced,
+                "free": free,
             }
 
         for f, cn, unit, lo, hi, desc in fields:
@@ -865,7 +960,8 @@ def dynamic_rows(role, params):
         # 枚举逐段字段
         if is_wing:
             rows.append(_row("airfoil", "翼型", "", 0, 0, "该段使用的翼型",
-                             kind="choice", choices=WING_SECTION_AIRFOILS))
+                             kind="choice", choices=WING_SECTION_AIRFOILS,
+                             free=True))
         elif role == "fuselage":
             # 形状先出现，后面跟着**该形状专属**的尺寸字段
             # （圆=直径、椭圆=宽/高、超椭圆=宽/高+M/N、圆角矩形=宽/高+圆角…）
@@ -934,7 +1030,7 @@ def param_table(role, params=None):
             "key": spec.key, "cn": spec.cn, "unit": spec.unit,
             "min": spec.lo, "max": spec.hi, "default": spec.default,
             "desc": spec.desc, "group": spec.group, "impact": spec.impact,
-            "kind": spec.kind, "choices": list(spec.choices),
+            "kind": spec.kind, "choices": list(spec.choices), "free": spec.free,
         })
     # 段数/截面数：插到它所属分组的**第一位**。
     # 机身"截面"分组里先说"几个截面"、再说形状/圆角，读起来才是由粗到细；
@@ -1115,6 +1211,11 @@ class Case:
     connections: list = field(default_factory=list)
     results: list = field(default_factory=list)
     assumptions: list = field(default_factory=list)
+    # 「模板自带的相交」（2026-11-15）：机舱盖压在机身背脊上、进气道贴着机身
+    # 侧下方——这些在原模型里就是插在一起的独立几何，不是用户改错的。
+    # 结构是 [["机身", "座舱盖"], …]（**部件名对**，id 每次载入都变，不能用 id）。
+    # 校验里把匹配的干涉降级成「提示」，树上不再亮红点。
+    known_pairs: list = field(default_factory=list)
     # 核心 vsp3（v1.5 算例包口径）：算例根目录下与算例同名的成对文件。
     # core_vsp3 空表示"沿用 <算例名>.vsp3"，便于旧算例不写这个字段也能用。
     core_vsp3: str = ""
@@ -1122,7 +1223,28 @@ class Case:
     geom_hash: str = ""            # 上次写回时的几何快照哈希（决定保存是否重建）
     # 运行期字段，不入盘
     saved_revision: int = field(default=-1, repr=False)
+    # "清洁基线"：载入/新建/打开/保存那一刻的 revision。
+    # 判断"用户有没有改过东西"要用它，不能用 saved_revision——
+    # 从模型库载入一架飞机还没动参数时，saved_revision 是 -1（确实没落盘），
+    # 但那不叫"用户修改"，切下一个机型不该被拦（2026-11-14 用户反馈）。
+    baseline_revision: int = field(default=-1, repr=False)
     source_path: str = field(default=None, repr=False)
+
+    def is_known_pair(self, a, b):
+        """这两个部件的相交是不是"模板自带"的。"""
+        for p in self.known_pairs:
+            if (p[0] == a and p[1] == b) or (p[0] == b and p[1] == a):
+                return True
+        return False
+
+    def mark_baseline(self):
+        """把当前 revision 记为清洁基线（载入 / 新建 / 打开 / 保存后调用）。"""
+        self.baseline_revision = self.revision
+
+    def edited_since_baseline(self):
+        """用户在这个算例上有没有做过修改（相对载入/保存那一刻）。"""
+        base = self.baseline_revision if self.baseline_revision >= 0 else self.saved_revision
+        return self.revision != base
 
     # ---------- 核心文件 ----------
 
@@ -1388,11 +1510,21 @@ class Case:
         if spec.is_choice:
             text = str(value)
             if text not in spec.choices:
-                raise CommandError(
-                    f"参数“{spec.cn}”只能是：{' / '.join(spec.choices)}",
-                    code="E_PARAM_RANGE",
-                    detail={"id": cid, "key": key, "choices": list(spec.choices)},
-                    fix="从下拉列表中选择")
+                if not spec.free:
+                    raise CommandError(
+                        f"参数“{spec.cn}”只能是：{' / '.join(spec.choices)}",
+                        code="E_PARAM_RANGE",
+                        detail={"id": cid, "key": key, "choices": list(spec.choices)},
+                        fix="从下拉列表中选择")
+                # 自由项（翼型）：预设之外允许手输，但必须落在定义域内
+                text, why = normalize_airfoil(text)
+                if text is None:
+                    raise CommandError(
+                        f"参数“{spec.cn}”的值“{value}”不可用：{why}",
+                        code="E_PARAM_RANGE",
+                        detail={"id": cid, "key": key, "value": str(value),
+                                "presets": list(spec.choices)},
+                        fix="输入形如 NACA 2412 的四位翼型，或从预设中选")
             old = comp.params.get(key)
             if old == text:
                 return {"id": cid, "key": key, "old": old, "new": text, "linked": []}
@@ -1449,6 +1581,8 @@ class Case:
             comp.params["sec_touched"] = []
 
         linked = self._apply_links(comp, key, old, num)
+        # 尾翼已改用绝对 X 位置（2026-11-14），主翼平移不再影响机尾，
+        # 原来的"力臂反向补偿"随之作废。
         # 父子跟随：父件参考点移动了，全部后代按同一位移搬走。
         # 参考点变化不只来自 x/y/z，短舱改长度时中心点也会动（半个长度）。
         # 已经进了 linked 的部件说明硬联动搬过它了，这里跳过，避免搬两次。
@@ -1850,6 +1984,7 @@ class Case:
                 "symmetry": self.symmetry,
                 "components": [c.to_dict() for c in self.components],
                 "connections": [dict(c) for c in self.connections],
+                "known_pairs": [list(p) for p in self.known_pairs],
             },
             "results": list(self.results),
             "assumptions": list(self.assumptions),
@@ -1878,6 +2013,8 @@ class Case:
             symmetry=model.get("symmetry", "xz"),
             components=[Component.from_dict(c) for c in model.get("components", [])],
             connections=[dict(c) for c in model.get("connections", [])],
+            known_pairs=[[str(x) for x in p] for p in (model.get("known_pairs") or [])
+                         if isinstance(p, (list, tuple)) and len(p) == 2],
             results=d.get("results", []),
             assumptions=d.get("assumptions", []),
             core_vsp3=d.get("core_vsp3") or "",
@@ -1895,6 +2032,25 @@ class Case:
         删之前先落到 `sec_count`，否则打开就退回默认 3 个截面、外形跟着变。
         其余（xsec_width/xsec_height、第 2 段起的根弦）本来就不生效，删了不影响几何。
         """
+        # 尾翼的「力臂」→ 绝对 X（2026-11-14）。换算必须在遍历前先拿到主翼
+        # 气动中心；没有主翼时按默认机翼位置兜底（与内核早先的 fallback 一致）。
+        _wing_ac = 3.3 + 0.25 * 1.6
+        for comp in self.components:
+            if comp.role == "main_wing":
+                _wing_ac = (float(comp.params.get("x_pos") or 3.3)
+                            + 0.25 * float(comp.params.get("root_chord") or 1.6))
+                break
+        for comp in self.components:
+            if comp.role in ("htail", "vtail") and "arm" in comp.params \
+                    and "x_pos" not in comp.params:
+                try:
+                    arm = float(comp.params["arm"])
+                    rc = float(comp.params.get("root_chord") or 1.0)
+                    comp.params["x_pos"] = round(_wing_ac + arm - 0.25 * rc, 4)
+                except (TypeError, ValueError):
+                    pass
+                comp.params.pop("arm", None)
+
         for comp in self.components:
             params = comp.params
             if "n_sections" in params and "sec_count" not in params:
