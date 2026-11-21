@@ -26,7 +26,18 @@ if not exist "%APP%" (
     exit /b 1
 )
 
-rem start /min: the console stays in the taskbar minimized instead of
-rem covering the app window. Closing the app closes this console too.
+rem Use pythonw.exe when available: no console window at all, so nothing
+rem sits in the taskbar and -- more importantly -- the GUI does NOT inherit
+rem STARTUPINFO "show minimized" (that made the app open collapsed into the
+rem taskbar every time). Logs still go to %LOCALAPPDATA%\FlyUI Studio\logs.
+set "PYW=%~dp0runtime\python39\pythonw.exe"
+if exist "%PYW%" (
+    start "" "%PYW%" "%APP%" %*
+    exit /b 0
+)
+rem Fallback: no pythonw in this runtime, so minimise the CONSOLE (otherwise a
+rem black cmd window sits on top of the UI). The main window itself is forced
+rem back to a normal, focused state in main.py -- that is what fixes the
+rem "app opens minimised" symptom.
 start "" /min "%PY%" "%APP%" %*
 exit /b 0

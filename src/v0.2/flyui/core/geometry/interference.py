@@ -45,18 +45,61 @@ def _bbox_gap(b1, b2):
 
 # ---------------------------------------------------------------- 粗判（M2）
 
+def _split_mirrored(case, bboxes):
+    """把"左右对称"部件的包围盒拆成左右两个。
+
+    为什么必须拆：镜像件（翼吊双发的一个 Duct、一对推进桨）在网格里是**两片**，
+    合起来的包围盒会横跨整个翼展、连中间的空档一起包进去。b737 载入后就会出现
+    "机身 与 发动机短舱 包围盒重叠"这种假报警——短舱明明挂在 4.8 m 外，
+    却被一个 -5.96…+5.96 的盒子笼罩到机身上。
+
+    半径从参数取（短舱/桨都是回转体，半宽 = 最大直径/2）；取不到就按原样返回，
+    宁可漏拆也不要瞎猜一个半径。
+    """
+    out = {}
+    for cid, box in bboxes.items():
+        comp = None
+        try:
+            comp = next((c for c in case.components if c.id == cid), None)
+        except Exception:                    # noqa: BLE001
+            comp = None
+        p = (comp.params if comp else {}) or {}
+        sym = str(p.get("sym") or "单侧") in ("左右对称", "对称", "双桨", "双侧", "1", "sym")
+        role = comp.role if comp else ""
+        dia = p.get("max_diameter")
+        if not sym or role not in ("nacelle", "propeller") or not dia:
+            out[cid] = [box]
+            continue
+        y0 = float(p.get("y_pos") or 0.0)
+        half = abs(float(dia)) / 2.0
+        yc = abs(y0) if abs(y0) > 1e-9 else half
+        out[cid] = [
+            (box[0], box[1], yc - half, yc + half, box[4], box[5]),
+            (box[0], box[1], -(yc + half), -(yc - half), box[4], box[5]),
+        ]
+    return out
+
+
 def check_interference(case, bboxes):
     """bboxes: {component_id: (xmin,xmax,ymin,ymax,zmin,zmax)}"""
     ids = [c.id for c in case.components if c.id in bboxes]
     by_id = {c.id: c for c in case.components}
     connected = case.connected_pairs()
+    boxes = _split_mirrored(case, bboxes)
     issues = []
     for i in range(len(ids)):
         for j in range(i + 1, len(ids)):
             ia, ib = ids[i], ids[j]
             if frozenset((ia, ib)) in connected:
                 continue
-            box = _overlap(bboxes[ia], bboxes[ib])
+            box = None
+            # 镜像件拆成两半后，任一侧真的撞上才算撞上
+            for ba in boxes.get(ia) or []:
+                for bb in boxes.get(ib) or []:
+                    hit = _overlap(ba, bb)
+                    if hit and (box is None or hit[0] * hit[1] * hit[2] >
+                                box[0] * box[1] * box[2]):
+                        box = hit
             if box is None:
                 continue
             ca, cb = by_id[ia], by_id[ib]
@@ -316,6 +359,29 @@ def _summarize(issues, method, extra=None):
     return out
 
 
+def mark_known(case, issues):
+    """模板自带相交降级成 info（**在产问题的地方就地降级**）。
+
+    为什么不能只在 check.py 里降：那里降的是"校验报告自己那份副本"，
+    而 `interference` 字典（界面状态条上的「N 错误 / M 警告」读的就是它）
+    仍然是原件——b737 载入后状态条写"6 错误"，校验页却写"0 阻断"，
+    同一个模型两个说法（2026-11-16 实测）。
+    """
+    known = getattr(case, "known_pairs", None) or []
+    if not known:
+        return issues
+    for it in issues:
+        if it.get("kind") != "interference" or it.get("severity") == "info":
+            continue
+        names = it.get("names") or []
+        if len(names) == 2 and case.is_known_pair(names[0], names[1]):
+            it["severity"] = "info"
+            it["known"] = True
+            it["text"] = "（模板自带相交）" + str(it.get("text") or "")
+            it["fix"] = "这两件在原模型里就是相交的；改安装位置会破坏原外形"
+    return issues
+
+
 def check_all(case, bboxes, meshes=None, sampling=0, threshold=None,
               cancel=None, progress=None, distances=None):
     """统一入口。
@@ -327,15 +393,16 @@ def check_all(case, bboxes, meshes=None, sampling=0, threshold=None,
     if distances:
         issues, pairs, info = check_interference_kernel(
             case, bboxes, distances, threshold=threshold)
-        issues = issues + check_param_sanity(case)
+        issues = mark_known(case, issues + check_param_sanity(case))
         return _summarize(issues, info["method"],
                           {"pairs": pairs, "check_info": info})
     if sampling and meshes:
         issues, pairs, info = check_interference_sampled(
             case, bboxes, meshes, sampling=sampling, threshold=threshold,
             cancel=cancel, progress=progress)
-        issues = issues + check_param_sanity(case)
+        issues = mark_known(case, issues + check_param_sanity(case))
         return _summarize(issues, info["method"],
                           {"pairs": pairs, "check_info": info})
-    issues = check_interference(case, bboxes) + check_param_sanity(case)
+    issues = mark_known(case, check_interference(case, bboxes)
+                        + check_param_sanity(case))
     return _summarize(issues, "aabb")

@@ -43,6 +43,7 @@ PALETTES = {
         "htail": (0.36, 0.72, 0.66),
         "vtail": (0.36, 0.72, 0.66),
         "pod": (0.85, 0.55, 0.30),
+        "nacelle": (0.88, 0.62, 0.34),
     },
     "light": {
         "fuselage": (0.56, 0.60, 0.67),
@@ -50,6 +51,7 @@ PALETTES = {
         "htail": (0.13, 0.50, 0.44),
         "vtail": (0.13, 0.50, 0.44),
         "pod": (0.72, 0.42, 0.18),
+        "nacelle": (0.74, 0.44, 0.14),
     },
 }
 # 问题件的着色：错误红、提示琥珀。深色主题下提亮一档，浅色主题下压深一档，
@@ -306,6 +308,10 @@ class MeshViewport(QWidget):
         # 否则改一次参数剖切就悄悄失效了。
         if self._clip_frac is not None and loaded:
             self.set_clip(self._clip_frac)
+        # 选中轮廓绑在 actor 的原始几何上：换了一批网格就必须重画，
+        # 否则它还贴着上一版的位置（改参数后轮廓线"漂"在旧外形上）
+        if loaded and getattr(self, "_highlight_name", None):
+            self._rebuild_selection_outline(self._highlight_name)
         return loaded > 0
 
     def camera_state(self):
@@ -487,6 +493,62 @@ class MeshViewport(QWidget):
         """
         self._highlight_name = name
         self._apply_colors()
+        self._rebuild_selection_outline(name)
+
+    def _rebuild_selection_outline(self, name):
+        """选中件的橙色"描边壳"（2026-11-16）。
+
+        为什么还要一圈边：着色只是"提亮一档"，整机视角下主翼与平尾同色系，
+        用户点完并不知道该看哪一块。
+
+        实现用**背面壳体**而不是抽特征边：实测 vtkFeatureEdges 在机身这种光滑
+        回转体上只抽出尾端那一圈端盖边（1318 个点里只出 48 个点的线），
+        在画面上根本看不出来。改成把原几何整体放大 0.8%、只画背面
+        （FrontfaceCulling）——正面的壳被剔掉，露出的一圈就贴在部件轮廓外面，
+        这正是主流 3D 软件"选中描边"的做法，也不依赖 VTK 的 silhouette 模块
+        （裁剪版 runtime 里没有 vtkFiltersHybrid）。
+        """
+        old = getattr(self, "_sel_actor", None)
+        if old is not None:
+            try:
+                self._renderer.RemoveActor(old)
+            except Exception:            # noqa: BLE001
+                pass
+            self._sel_actor = None
+        if not name or self._renderer is None:
+            self.render()
+            return
+        actor = None
+        for a in self._actors.values():
+            if getattr(a, "_flyui_name", "") == name:
+                actor = a
+                break
+        src = getattr(actor, "_flyui_src", None) if actor is not None else None
+        if src is None or src.GetNumberOfPoints() == 0:
+            self.render()
+            return
+        try:
+            mapper = vtkPolyDataMapper()
+            mapper.SetInputData(src)
+            mapper.ScalarVisibilityOff()
+            prop = vtkProperty()
+            dark = self._theme == "dark"
+            prop.SetColor(*(1.0, 0.66, 0.12) if dark else (0.88, 0.42, 0.02))
+            prop.SetLighting(False)
+            prop.FrontfaceCullingOn()      # 只画背面 → 露在部件外的一圈壳
+            sel = vtkActor()
+            sel.SetMapper(mapper)
+            sel.SetProperty(prop)
+            b = actor.GetBounds()
+            sel.SetOrigin((b[0] + b[1]) / 2.0, (b[2] + b[3]) / 2.0,
+                          (b[4] + b[5]) / 2.0)
+            sel.SetScale(1.008, 1.008, 1.008)
+            sel.PickableOff()
+            self._renderer.AddActor(sel)
+            self._sel_actor = sel
+        except Exception:                # noqa: BLE001  轮廓画不出来不影响选中本身
+            self._sel_actor = None
+        self.render()
 
     def set_issue_parts(self, names):
         """越界/穿模命中的部件着色（M2-06）。
@@ -801,8 +863,67 @@ class MeshViewport(QWidget):
                               "from_mesh": self._section_from_mesh}
         self.render()
 
-    def _section_cut(self, name, x):
-        """在 x 处切目标部件的真实网格，返回切割结果（线段 polydata）。"""
+    def show_wing_section(self, name, index, params):
+        """在翼面第 index 段的**梢部站位**画一圈真实切片（2026-11-16）。
+
+        翼面的"截面"是沿展向的站（XSec），不是机身那种"沿机身轴线的站位环"，
+        所以切片法线是 +Y、位置 = 前面各段展长之和。切的是真实网格，所以
+        后掠、上反、翼型、扭转全都体现在轮廓里，比按参数画图靠谱。
+        主翼/平尾是镜像件，切 +Y 那一侧即可（两侧同形）。
+        """
+        if not self._enabled or self._renderer is None:
+            return
+        try:
+            n = int(index)
+        except (TypeError, ValueError):
+            n = 1
+        y = 0.0
+        for k in range(1, n + 1):
+            y += float(params.get("sec%d_span" % k) or 0.0)
+        if y <= 1e-6:
+            self.clear_section()
+            return
+        # 站位不能落在翼尖之外/之上：参数里的分段展长之和可能比实际半展略大
+        # （镜像件按半展建，端部还有翼尖小翼），切在模型外面就一条线都切不出来。
+        # 所以按该件真实网格的 Y 上界夹一次，再往里收 0.3%。
+        ymax = 0.0
+        for a in self._actors.values():
+            if getattr(a, "_flyui_name", "") == name:
+                ymax = abs(a.GetBounds()[3])
+                break
+        # 一个"翼段"有内外两个站位，两个都画：只有外站位时，梢段那圈往往
+        # 又小又贴翼尖，整机视角下基本看不见是谁（2026-11-16 实测）。
+        stations = []
+        if n > 1:
+            inner = y - float(params.get("sec%d_span" % n) or 0.0)
+            if inner > 1e-6:
+                stations.append(inner)
+        stations.append(y)
+        if ymax > 1e-6:
+            stations = [min(v, ymax * 0.997) for v in stations]
+        polys = []
+        for yy in stations:
+            cut = self._section_cut(name, yy, axis="y")
+            if cut is not None:
+                polys.append(cut)
+        if not polys:
+            self.clear_section()
+            return
+        merged = polys[0]
+        if len(polys) > 1:
+            app = vtkAppendPolyData()
+            for item in polys:
+                app.AddInputData(item)
+            app.Update()
+            merged = app.GetOutput()
+        self._draw_section_cut(merged)
+        self._section_from_mesh = True
+        self._section_meta = {"name": name, "index": int(index),
+                              "length": y, "limits": None, "from_mesh": True}
+        self.render()
+
+    def _section_cut(self, name, x, axis="x"):
+        """在 x（或 axis='y' 的 y）处切目标部件的真实网格，返回切割结果。"""
         actor = None
         for a in self._actors.values():
             if getattr(a, "_flyui_name", "") == name:
@@ -814,8 +935,14 @@ class MeshViewport(QWidget):
         if src is None or src.GetNumberOfPoints() == 0:
             return None
         plane = vtkPlane()
-        plane.SetOrigin(float(x), 0.0, 0.0)
-        plane.SetNormal(1.0, 0.0, 0.0)
+        if axis == "y":
+            # 翼面截面是沿展向切的：法线取 +Y，切面对应"某一站的翼型剖面"。
+            # 主翼是镜像件，切在 +Y 一侧即可（-Y 是镜像出来的另一半，同形）。
+            plane.SetOrigin(0.0, float(x), 0.0)
+            plane.SetNormal(0.0, 1.0, 0.0)
+        else:
+            plane.SetOrigin(float(x), 0.0, 0.0)
+            plane.SetNormal(1.0, 0.0, 0.0)
         cutter = vtkCutter()
         cutter.SetInputData(src)
         cutter.SetCutFunction(plane)
@@ -831,12 +958,17 @@ class MeshViewport(QWidget):
         mapper = vtkPolyDataMapper()
         mapper.SetInputData(poly)
         mapper.ScalarVisibilityOff()
+        # 切出来的线段原本**贴在部件表面上**，深度值与面几乎相等 → z-fighting，
+        # 整机视角下只剩零星几段橙色（2026-11-16 实测）。这里把线段整体朝相机
+        # 拉近一点（polygon offset），轮廓才会完整浮在表面上。
+        mapper.SetResolveCoincidentTopologyToPolygonOffset()
+        mapper.SetRelativeCoincidentTopologyLineOffsetParameters(0, -4)
         actor = vtkActor()
         actor.SetMapper(mapper)
         actor.PickableOff()
         prop = actor.GetProperty()
-        prop.SetColor(0.98, 0.62, 0.12)
-        prop.SetLineWidth(2.5)
+        prop.SetColor(1.0, 0.55, 0.05)
+        prop.SetLineWidth(3.2)
         prop.SetLighting(False)
         self._renderer.AddActor(actor)
         self._section_actor = actor
@@ -938,6 +1070,10 @@ class MeshViewport(QWidget):
     def _section_press(self):
         """按下时若光标贴着截面环，则进入拖动（返回 True 表示已接管）。"""
         if not self._section_world or self._interactor is None:
+            return False
+        # 只有机身截面能拖（它沿机身轴线移动，limits 限定在相邻两站之间）。
+        # 翼面截面是展向站，拖动没有意义——不给 limits 就表示"只看不拖"。
+        if (self._section_meta or {}).get("limits") is None:
             return False
         pos = self._interactor.GetEventPosition()
         best = 1e9
@@ -1165,6 +1301,14 @@ class MeshViewport(QWidget):
                 pass
         self._label_actors = {}       # 旧方案（VTK 3D 文字）保留键位兼容
         self._label_overlay = None    # 新的 Qt 覆盖层
+        # 选中轮廓挂在旧几何上，几何清空后必须一起摘掉，否则它会在空场景里
+        # 留一圈"幽灵线"（actor 本身还在 renderer 里）
+        if getattr(self, "_sel_actor", None) is not None:
+            try:
+                self._renderer.RemoveActor(self._sel_actor)
+            except Exception:        # noqa: BLE001
+                pass
+            self._sel_actor = None
         self._actors.clear()
         self._groups.clear()
         if hasattr(self, "_placeholder"):

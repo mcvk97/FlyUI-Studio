@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import os
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QFrame, QHBoxLayout, QLabel,
                                QListWidget, QListWidgetItem, QPushButton,
@@ -63,7 +63,7 @@ class LibraryPanel(QWidget):
         row.addWidget(self.lbl_count)
         row.addStretch(1)
         self.btn_add = QPushButton("+ 新增模型…")
-        self.btn_add.setFixedHeight(24)
+        self.btn_add.setFixedHeight(26)
         self.btn_add.setStyleSheet("padding:2px 8px;")
         self.btn_add.setToolTip("把本地的 .vsp3 加进模型库（会复制一份到用户模型目录）")
         row.addWidget(self.btn_add)
@@ -72,7 +72,7 @@ class LibraryPanel(QWidget):
         # ---- 列表
         self.lst = QListWidget()
         self.lst.setObjectName("ModelList")
-        self.lst.setFixedHeight(122)
+        self.lst.setFixedHeight(150)
         self.lst.setAlternatingRowColors(True)
         self.lst.setSelectionMode(QAbstractItemView.SingleSelection)
         lay.addWidget(self.lst)
@@ -107,14 +107,14 @@ class LibraryPanel(QWidget):
         row2 = QHBoxLayout()
         row2.setSpacing(6)
         self.btn_remove = QPushButton("移出")
-        self.btn_remove.setFixedHeight(26)
+        self.btn_remove.setFixedHeight(28)
         self.btn_remove.setStyleSheet("padding:3px 10px;")
         self.btn_remove.setToolTip("只删模型库里的这一份（自定义模型），不影响内置机型")
         row2.addWidget(self.btn_remove)
         row2.addStretch(1)
         self.btn_load = QPushButton("载入模型")
         self.btn_load.setDefault(True)
-        self.btn_load.setFixedHeight(28)
+        self.btn_load.setFixedHeight(30)
         self.btn_load.setStyleSheet("padding:3px 12px;")
         row2.addWidget(self.btn_load)
         lay.addLayout(row2)
@@ -141,7 +141,7 @@ class LibraryPanel(QWidget):
         row3.setSpacing(6)
         row3.addWidget(self.lbl_dir, 1)
         self.btn_dir = QPushButton("打开模型目录")
-        self.btn_dir.setFixedHeight(22)
+        self.btn_dir.setFixedHeight(26)
         self.btn_dir.setStyleSheet("padding:1px 6px;")
         self.btn_dir.setToolTip("在资源管理器里打开自定义模型的存放位置")
         row3.addWidget(self.btn_dir)
@@ -168,12 +168,26 @@ class LibraryPanel(QWidget):
         self.lst.clear()
         for m in self._models:
             tag = "" if m.get("builtin") else "我的 · "
-            txt = "%s%s" % (tag, m.get("name") or m.get("id"))
-            if m.get("parts"):
-                txt += "   ·   " + compact_parts(m["parts"])
+            name = "%s%s" % (tag, m.get("name") or m.get("id"))
+            # 两行：第一行机型名，第二行"类别 · 部件数"。
+            # 原来是"名字 · 机身2·主翼1·平尾1·垂尾1·短舱1·桨2"挤一行，
+            # 字号调到 14 px 后被列表宽度截成"…·主翼1·平尾1·垂尾1·短舱…"
+            # （2026-11-20 用户反馈）。部件清单在右侧卡片里本来就完整显示，
+            # 这里只留最关键的概览，详细清单放在 tooltip。
+            sub = []
+            if m.get("category"):
+                sub.append(str(m["category"]))
+            if m.get("part_count"):
+                sub.append("%d 个部件" % int(m["part_count"]))
+            if m.get("skip_count"):
+                sub.append("跳过 %d" % int(m["skip_count"]))
+            txt = name + "\n" + " · ".join(sub) if sub else name
             it = QListWidgetItem(txt)
+            it.setSizeHint(QSize(0, 48))
             it.setData(Qt.UserRole, m)
             tip = [m.get("summary") or "", m.get("notes") or ""]
+            if m.get("parts"):
+                tip.insert(0, "保留件：" + compact_parts(m["parts"]))
             if m.get("skip_count"):
                 tip.append("已跳过 %d 件（未开发类型/附属件）" % m["skip_count"])
             it.setToolTip("\n".join(x for x in tip if x))
@@ -315,32 +329,33 @@ class LibraryPanel(QWidget):
 
     def apply_theme(self):
         self.lbl_title.setStyleSheet(
-            f"color:{theme.TEXT_DIM};font-size:{theme.FONT_SIZES['BODY']}px;"
+            f"color:{theme.TEXT_DIM};font-size:{theme.FONT_SIZES['HEAD']}px;"
             "font-weight:600;")
         self.lbl_count.setStyleSheet(
             f"color:{theme.TEXT_MUTE};font-size:{theme.FONT_SIZES['MICRO']}px;")
         self.lbl_name.setStyleSheet(
-            f"color:{theme.TEXT};font-size:{theme.FONT_SIZES['BODY']}px;"
+            f"color:{theme.TEXT};font-size:{theme.FONT_SIZES['HEAD']}px;"
             "font-weight:600;")
         self.lbl_cat.setStyleSheet(
-            f"color:{theme.TEXT_MUTE};font-size:{theme.FONT_SIZES['MICRO']}px;")
+            f"color:{theme.TEXT_MUTE};font-size:{theme.FONT_SIZES['DESC']}px;")
         self.lbl_sum.setStyleSheet(
-            f"color:{theme.TEXT_DIM};font-size:{theme.FONT_SIZES['MICRO']}px;")
+            f"color:{theme.TEXT_DIM};font-size:{theme.FONT_SIZES['DESC']}px;")
         self.parts_box.setStyleSheet(
             f"QFrame#PartsBox{{background:{theme.BG1};"
             f"border:1px solid {theme.LINE};border-radius:6px;}}")
+        # 小标题不能比它下面的内容还小（原来 12 < 13，读起来像抄错了）
         self.lbl_parts_title.setStyleSheet(
-            f"color:{theme.TEXT_DIM};font-size:{theme.FONT_SIZES['MICRO']}px;"
+            f"color:{theme.TEXT_DIM};font-size:{theme.FONT_SIZES['DESC']}px;"
             "font-weight:600;")
         self.lbl_parts.setStyleSheet(
-            f"color:{theme.TEXT};font-size:{theme.FONT_SIZES['MICRO']}px;")
+            f"color:{theme.TEXT};font-size:{theme.FONT_SIZES['DESC']}px;")
         self.lbl_dir.setStyleSheet(
             f"color:{theme.TEXT_MUTE};font-size:{theme.FONT_SIZES['MICRO']}px;")
         self.lst.setStyleSheet(
             f"QListWidget{{background:{theme.BG1};border:1px solid {theme.LINE};"
             f"alternate-background-color:{theme.BG_ALT};"
-            f"color:{theme.TEXT};font-size:{theme.FONT_SIZES['MICRO']}px;}}"
-            f"QListWidget::item{{padding:3px 5px;}}"
+            f"color:{theme.TEXT};font-size:{theme.FONT_SIZES['BODY']}px;}}"
+            f"QListWidget::item{{padding:5px 6px;}}"
             f"QListWidget::item:selected{{background:{theme.BG_HOVER};"
             f"color:{theme.TEXT};}}")
         self.card.setStyleSheet(

@@ -265,17 +265,22 @@ def main():
           f"期望含“{want}”，实际“{hint[:26]}”")
 
     # ---------- 12 树下方显示区（2026-11-08） ----------
-    win.cmb_disp.setCurrentIndex(1)
+    # 2026-11-18：显示模式从下拉菜单改成两个并排勾选按钮
+    win.btn_wire.setChecked(True)
     pump(app, 0.25)
     wire = win.viewport.display_mode() == "wireframe"
     band_wire = getattr(win.preview_band, "_display_mode", None) == "wireframe"
-    win.cmb_disp.setCurrentIndex(0)
+    win.btn_surface.setChecked(True)
     pump(app, 0.2)
     back = win.viewport.display_mode() == "surface"
-    quality_items = [win.cmb_quality.itemText(i) for i in range(win.cmb_quality.count())]
-    check("部件树下方显示区：实体/线框切换（含预览带）+ 网格档位三项",
-          wire and band_wire and back and quality_items == ["草稿", "标准", "精细"],
-          f"线框={wire} 预览带跟随={band_wire} 切回={back} 档位={quality_items}")
+    # 2026-11-16 用户定：取消"草稿/标准/精细"三档，预览固定高精度。
+    # 这里改成验"档位下拉已撤掉、且密度文案在"，避免留着一条永远绿的旧断言。
+    quality_gone = not hasattr(win, "cmb_quality")
+    quality_label = getattr(win, "lbl_quality", None)
+    quality_text = quality_label.text() if quality_label is not None else ""
+    check("部件树下方显示区：实体/线框切换（含预览带）+ 预览密度固定高精度",
+          wire and band_wire and back and quality_gone and "高精度" in quality_text,
+          f"线框={wire} 预览带跟随={band_wire} 切回={back} 档位已撤={quality_gone} 文案={quality_text}")
 
     shot(win, "m2_04_参数面板.png")
 
@@ -332,7 +337,11 @@ def main():
 
     win.preview_band.set_collapsed(True)
     pump(app, 0.1)
-    collapsed_band = win.preview_band.is_collapsed() and win.preview_band.height() <= 32
+    # 阈值跟着常量走：2026-11-20 字号上调后标题条从 30 抬到 34，
+    # 写死 32 会变成"改字号就红"的假失败。这里只要求收成一条标题条。
+    from host.part_preview_band import COLLAPSED_H
+    collapsed_band = (win.preview_band.is_collapsed()
+                      and win.preview_band.height() <= COLLAPSED_H + 4)
     win.preview_band.set_collapsed(False)
     pump(app, 0.1)
     check("预览带可最小化并还原",

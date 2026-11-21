@@ -85,6 +85,10 @@ def _entry(root, tid, data, vsp3, stem, builtin):
                                             or data.get("known_intersections") or [])
                           if isinstance(p, (list, tuple)) and len(p) == 2],
         "tolerance": dict(data.get("tolerance") or {}),
+        # 逐件体积"不可比"清单（2026-11-16）：某些件在 FlyUI 里换了表示方式
+        # （如 b737 的 Duct 是脚本自定义环形涵道，只能建成实心回转体），
+        # 体积天然对不上。这类件如实列出来并给原因，而不是拿一个放宽的百分比糊过去。
+        "volume_incomparable": list(data.get("volume_incomparable") or []),
         "part_count": len(parts),
         "skip_count": len(data.get("skip") or []),
         "builtin": bool(builtin),
@@ -273,9 +277,11 @@ def _safe_stem(name):
 
 def parts_summary(tpl):
     """一句话部件构成，给卡片用：机身 1 · 主翼 1 · 平尾 1 · 垂尾 1。"""
-    order = ("fuselage", "main_wing", "htail", "vtail", "pod", "propeller")
+    order = ("fuselage", "main_wing", "htail", "vtail", "pod", "nacelle",
+             "propeller")
     cn = {"fuselage": "机身", "main_wing": "主翼", "htail": "平尾",
-          "vtail": "垂尾", "pod": "短舱", "propeller": "螺旋桨"}
+          "vtail": "垂尾", "pod": "吊舱", "nacelle": "短舱",
+          "propeller": "螺旋桨"}
     counts = {}
     for p in tpl.get("parts") or []:
         counts[p.get("role")] = counts.get(p.get("role"), 0) + 1

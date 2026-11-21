@@ -207,8 +207,9 @@ class SectionEditor(QWidget):
             f"color:{theme.TEXT_DIM};font-size:{theme.FONT_SIZES['DESC']}px;")
         self.meta.setStyleSheet(
             f"color:{theme.TEXT_DIM};font-size:{theme.FONT_SIZES['DESC']}px;")
+        # 这行是"0 = 机头端 / 5 = 机尾端"的解释，属于要读懂的说明，不是角标
         self.lbl_legend.setStyleSheet(
-            f"color:{theme.TEXT_MUTE};font-size:{theme.FONT_SIZES['MICRO']}px;")
+            f"color:{theme.TEXT_MUTE};font-size:{theme.FONT_SIZES['DESC']}px;")
         self.type_label.setStyleSheet(
             f"color:{theme.TEXT};font-size:{theme.FONT_SIZES['BODY']}px;")
         self.type_note.setStyleSheet(
@@ -307,7 +308,7 @@ class SectionEditor(QWidget):
             b.setCheckable(True)
             b.setAutoRaise(True)
             b.setCursor(Qt.PointingHandCursor)
-            b.setFixedHeight(22)
+            b.setFixedHeight(26)
             b.setMinimumWidth(26)
             b.clicked.connect(lambda _c=False, idx=k: self._select(idx))
             self._style_tab(b)

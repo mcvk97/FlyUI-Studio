@@ -28,8 +28,10 @@ from PySide6.QtWidgets import (QButtonGroup, QLabel, QSizePolicy, QToolButton,
 
 from host import icons, theme
 
-RAIL_W = 66
-ICON_SZ = 22
+# 功能栏尺寸（2026-11-21 用户要求「最左边那列大一点」）：
+# 原来 66 px 宽 / 22 px 图标 / 12 px 标签，比右侧 14 px 正文明显偏小。
+RAIL_W = 78
+ICON_SZ = 26
 
 # (键, 图标, 标签, 提示)。键同时也是功能区堆栈的页名，两处必须一致。
 FUNCTIONS = (
@@ -63,14 +65,15 @@ class FuncButton(QWidget):
         self.btn.setCheckable(True)
         self.btn.setToolButtonStyle(Qt.ToolButtonIconOnly)
         self.btn.setCursor(Qt.PointingHandCursor)
-        self.btn.setFixedSize(RAIL_W - 10, 26)
+        self.btn.setFixedSize(RAIL_W - 10, 32)
         self.btn.setIconSize(QSize(ICON_SZ, ICON_SZ))
         self.btn.setToolTip(tip)
         lay.addWidget(self.btn)
 
         self.text_lbl = QLabel(label)
         self.text_lbl.setAlignment(Qt.AlignCenter)
-        self.text_lbl.setFixedHeight(15)
+        # 标签高度留足：13 px 的字 + 上下各 2 px 呼吸（2026-11-21）
+        self.text_lbl.setFixedHeight(20)
         self.text_lbl.setToolTip(tip)
         lay.addWidget(self.text_lbl)
 
@@ -86,7 +89,7 @@ class FuncButton(QWidget):
 
     def set_label_color(self, color):
         self.text_lbl.setStyleSheet(
-            f"color:{color};font-size:{theme.FONT_SIZES['MICRO']}px;background:transparent;")
+            f"color:{color};font-size:{theme.FONT_SIZES['DESC']}px;background:transparent;")
 
 
 class FunctionRail(QWidget):

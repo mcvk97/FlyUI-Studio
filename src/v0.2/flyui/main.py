@@ -81,6 +81,21 @@ def _log_exception(exc_text, tag="应用异常"):
     return path
 
 
+def _hide_console():
+    """隐藏当前进程的控制台窗口（没有控制台时什么都不做）。
+
+    pythonw.exe 不存在时启动脚本只能用 python.exe，它会带一个控制台窗口。
+    用户不会用它，留在任务栏里既占位又容易被误关（关掉就等于杀掉程序）。
+    """
+    try:
+        import ctypes
+        hwnd = ctypes.windll.kernel32.GetConsoleWindow()
+        if hwnd:
+            ctypes.windll.user32.ShowWindow(hwnd, 0)      # SW_HIDE
+    except Exception:            # noqa: BLE001  非 Windows / 无控制台都不影响启动
+        pass
+
+
 def _report_fatal(exc_text, title="FlyUI Studio 启动失败"):
     """把致命错误讲清楚：黑窗口一闪而过是最糟的失败方式。"""
     path = _log_exception(exc_text)
@@ -136,6 +151,7 @@ def main(argv=None):
         from app.engine import Engine  # noqa: F401
         from host.theme import init_app
         from host.main_window import MainWindow
+        from PySide6.QtCore import QTimer
 
         app = init_app(argv)
 
@@ -146,7 +162,26 @@ def main(argv=None):
 
         engine = Engine(backend=backend)
         win = MainWindow(engine, enable_3d="--no-3d" not in flags)
+        # 窗口最小化问题（2026-11-21 定论）：
+        #   启动脚本用 `start /min` 跑控制台 → 子进程的 STARTUPINFO.wShowWindow
+        #   是 SW_SHOWMINIMIZED；而 **Windows 会忽略进程第一次 ShowWindow 的参数**，
+        #   强制按 STARTUPINFO 来。所以单独调用 showNormal() 是无效的——它成了
+        #   "第一次"，照样被强制最小化（上一版就栽在这，用户反馈仍是最小化）。
+        #   正确做法：先 show() 把这一次"被吞掉的调用"用掉，再 showNormal()
+        #   才真正生效；随后 raise/activate 把窗口提到前台。
         win.show()
+        win.showNormal()
+        win.raise_()
+        win.activateWindow()
+        # 兜一道：个别外壳（远程桌面、任务栏"总是最小化"策略）会在显示后再压一次
+        QTimer.singleShot(0, lambda: (win.showNormal(), win.raise_(),
+                                      win.activateWindow()))
+        # 控制台窗口收起来（2026-11-21）：启动脚本用 python.exe 跑，会带一个
+        # 黑色控制台窗口。原来靠 `start /min` 把它塞进任务栏——用户看到的就是
+        # "程序在任务栏里是黑框"。现在窗口已经正常显示了，直接把它隐藏：
+        # 日志照旧写 %LOCALAPPDATA%\FlyUI Studio\logs，要现场看输出加 --console。
+        if "--console" not in flags:
+            _hide_console()
         if hasattr(win, "viewport"):
             win.viewport.start()
         if args:

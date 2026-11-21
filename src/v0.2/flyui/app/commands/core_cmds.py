@@ -23,7 +23,8 @@ from core.model.case import (APP_VERSION, MATERIALS, ROLE_LABELS, TEMPLATES,
 from infra.exporters import write_csv, write_stl
 from infra.files import sha256_file
 
-GEOM_ROLES = ("fuselage", "main_wing", "htail", "vtail", "pod", "propeller")
+GEOM_ROLES = ("fuselage", "main_wing", "htail", "vtail", "pod",
+              "nacelle", "propeller")
 
 # 算例目录结构（FR-PRJ-02）：缺目录时自动补建，避免下游产物无处可放
 CASE_SUBDIRS = ("CAD", "Check", "Report", "log")
@@ -426,7 +427,7 @@ def cmd_model_state(ctx):
          params={
              "role": Param(str, required=True,
                            choices=["fuselage", "main_wing", "htail", "vtail",
-                                    "pod", "propeller"],
+                                    "pod", "nacelle", "propeller"],
                            desc="部件类型"),
              "parent": Param(str, required=False, default=None, desc="父部件 id"),
              "name": Param(str, required=False, default=None, desc="部件名称"),
@@ -471,20 +472,22 @@ def cmd_model_duplicate(ctx, id):
          errors=["E_PARAM_RANGE"],
          feature="model_edit", mutates=False)
 def cmd_model_set_quality(ctx, level):
-    """网格密度：**不是纯显示参数**。
+    """预览网格密度（2026-11-16 取消三档后，界面固定用 standard）。
 
-    Tess_U/Tess_W 同时决定 CompGeom 的湿面积/体积、MassProp 的离散精度
-    以及 VSPAERO 用的面网格（实测机身原生默认档体积比收敛值小 2.6%）。
-    所以它按"分析参数"对待：改了要重建，重建后面积/质量会跟着变。
-    standard = 完全不碰 Tess，保证默认算例与历史结果一致。
+    口径没变：Tess_U/Tess_W 只作用于**逐件预览网格**；整机分析模型
+    （CompGeom / MassProp / VSPAERO 的输入）始终用 OpenVSP 原生密度，
+    所以这个开关不会让湿面积、体积、质量漂移。
+
+    三档保留给验收脚本做差异对照（verify_mapping 的"档位→面数倍率"），
+    界面上只剩一档：standard = 高精度（机身/翼面 24×48、螺旋桨 12×17）。
     """
     _ensure_ctx(ctx)
     if level not in ("draft", "standard", "fine"):
         raise CommandError("未知的网格档位：%s" % level, code="E_PARAM_RANGE",
                            detail={"level": level}, fix="可选 draft / standard / fine")
     ctx.config["render_quality"] = level
-    label = {"draft": "草稿（8×12）", "standard": "标准（原生默认）",
-             "fine": "精细（24×48）"}[level]
+    label = {"draft": "草稿（U12×W24）", "standard": "高精度（U24×W48，界面固定值）",
+             "fine": "超高精度（U32×W64，验收用）"}[level]
     ctx.log("info", "网格密度设为：%s" % label)
     return {"level": level}
 

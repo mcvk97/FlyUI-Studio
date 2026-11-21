@@ -84,7 +84,11 @@ def main():
     check("预览在部件树右侧", view_x < stack_x, f"view={view_x} stack={stack_x}")
     check("功能区在最右且不塌陷", stack_x + win.stack.width() >= win.width() - 40,
           f"stack右缘={stack_x + win.stack.width()} 窗口={win.width()}")
-    check("功能栏是固定窄栏", 40 <= win.rail.width() <= 70, f"w={win.rail.width()}")
+    # 2026-11-21 功能栏按用户要求加宽（66 → 78），上限跟着改；仍然是"固定窄栏"，
+    # 判据是"远小于功能区宽度"，不是某个具体数字
+    check("功能栏是固定窄栏", 50 <= win.rail.width() <= 90
+          and win.rail.width() < win.stack.width() / 2,
+          f"w={win.rail.width()}")
     check("中间视口宽度占主导", win.viewport.width() > win.stack.width(),
           f"view={win.viewport.width()} stack={win.stack.width()}")
 
@@ -107,10 +111,12 @@ def main():
           str(list(win.rail.buttons.keys())))
 
     # ---------- 4) 默认页 ----------
+    # 2026-11-16 用户改的规格：**没打开算例时默认落在模型库**。
+    # 空白画布上第一件事必然是挑机型，所以默认页从"参数"改成"模型库"。
     print("\n[4] 默认页")
-    check("启动默认落在参数", win.current_function() == "params",
+    check("启动默认落在模型库", win.current_function() == "model",
           f"current={win.current_function()}")
-    check("默认页就是参数面板", isinstance(win.stack.currentWidget(), ParamPanel),
+    check("默认页就是模型库面板", isinstance(win.stack.currentWidget(), LibraryPanel),
           type(win.stack.currentWidget()).__name__)
 
     # ---------- 5) 逐一切换：只显示一页 ----------

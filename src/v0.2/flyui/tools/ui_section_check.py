@@ -60,6 +60,11 @@ def main():
     from tools._fixture import ensure_aircraft
     ensure_aircraft(win, eng)      # 启动是空白画布，验收要先有一架飞机
     pump(app, 1.6)
+    # 2026-11-16：启动默认落在「模型库」页（用户要求），参数页不再是默认页。
+    # 截面编辑区只在参数页可见，所以这里显式切过去——不切的话下面
+    # "截面编辑区可见/fld_count 可见"两条会假失败。
+    win._set_function("params")
+    pump(app, 0.4)
 
     params = win.params
     # 选中机身（树里第一个部件）
@@ -258,7 +263,7 @@ def main():
     if hasattr(win, "rail"):
         check("功能栏有六个功能", len(win.rail.buttons) >= 6,
               f"n={len(win.rail.buttons)}")
-        check("功能栏宽度合理", 40 <= win.rail.width() <= 70,
+        check("功能栏宽度合理", 50 <= win.rail.width() <= 90,
               f"w={win.rail.width()}")
 
     bad = [r for r in results if not r[1]]

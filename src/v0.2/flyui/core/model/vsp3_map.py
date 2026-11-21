@@ -103,7 +103,7 @@ DIMLESS_SECTION_FIELDS = {"top_str", "bot_str", "low_str", "up_str",
 
 # 角色判定优先级：机身要先落，尾翼的 arm 要靠主翼气动中心反推
 ROLE_ORDER = {"fuselage": 0, "main_wing": 1, "htail": 2, "vtail": 3,
-              "pod": 4, "propeller": 5}
+              "pod": 4, "nacelle": 5, "propeller": 6}
 
 # 文件单位 → 米。vsp3 里没有单位字段，只能由模板声明。
 UNIT_SCALES = {"m": 1.0, "ft": 0.3048, "in": 0.0254, "mm": 0.001}
@@ -216,6 +216,13 @@ def _role_of(geom, note):
         return "pod"
     if gtype.startswith("prop"):
         return "propeller"
+    # 自定义脚本几何（CustomGeom）：短舱/涵道/进气道这类件在 OpenVSP 里
+    # 基本都是脚本做的（Duct.vsppart）。名字能认出来就按短舱收，认不出来丢掉。
+    if gtype in ("custom", "customgeom") or gtype.startswith("custom"):
+        low = name.lower()
+        if any(w in low for w in ("duct", "nacelle", "engine", "inlet", "inletduct")):
+            return "nacelle"
+        return None
     if gtype != "wing":
         return None
     by_name = _name_role(name)
@@ -269,7 +276,54 @@ def _primary_fuselage(geoms, keep):
 
 # ---------------------------------------------------------------- 各类部件
 
-def _map_fuselage(geom, put, note, sc, off):
+# 机身截面的「四象限塑形参数」（2026-11-17）。
+#
+# 为什么必须带上这一组：OpenVSP 的机身截面除了宽/高，还有每侧（上/下/左/右，
+# 每侧分 L/R）的 角度 / 强度 / 曲率 三个量，共 24 个。它们控制的是**截面处曲面
+# 怎么"离开"这个截面**，也就是机头那种"陡然鼓起来"的弧度。
+# 不带的后果实测：737 机头在 x=0.06 m 内的半径只有 0.048 m（源文件 0.150），
+# 整架飞机的机头被拉成一个尖锥——用户 2026-11-17 反馈"机头还是尖的"就是这个。
+# 写回这 24 个值以后，同一段半径 0.149 m，与源文件一致。
+#
+# 它们不作为界面参数暴露（24×N 个数字没法调，也没人有调的需求），只作为
+# "保真附加参数"跟着算例走：反解读出来 → 存进 params → 重建时原样写回。
+_QUAD_SIDES = ("Top", "Bottom", "Left", "Right")
+_QUAD_FIELDS = ("Angle", "Strength", "Curve", "Slew")
+
+
+def _is_quad_key(name):
+    """是不是"截面处曲面怎么走"的塑形参数。
+
+    按名字认，不按白名单：每侧（上/下/左/右）各有 L/R 的 角度·强度·曲率·转折，
+    外加一堆 "Set / *AngleEq" 开关和 Continuity——一共六十多个，而且 OpenVSP
+    改版时会加新项，硬编码清单必然漏（2026-11-17 第一版只抄了 24 个值、没抄
+    "LRAngleEq" 这类开关，结果 F-16 的通用机身截面被改坏，体积偏差 4%→17%）。
+    """
+    if name.startswith("Continuity"):
+        return True
+    for side in _QUAD_SIDES:
+        if name.startswith(side) and any(f in name for f in _QUAD_FIELDS):
+            return True
+    return False
+
+
+def _capture_quad(comp, idx, parms):
+    """把一个截面的四象限塑形参数存进 params（键名 sec{idx}_quad）。"""
+    if comp is None or not parms:
+        return
+    d = {}
+    for k, v in parms.items():
+        if not _is_quad_key(k):
+            continue
+        try:
+            d[k] = round(float(v), 6)
+        except (TypeError, ValueError):
+            continue
+    if d:
+        comp.params["sec%d_quad" % idx] = d
+
+
+def _map_fuselage(geom, put, note, sc, off, comp=None):
     length = _num(geom, "Length", 8.5, group="Design")
     put("length", length * sc, "长度")
     # 机身位置（2026-11-14）：主机身被归一化到 0，其余机身件（进气道/座舱盖/
@@ -328,6 +382,8 @@ def _map_fuselage(geom, put, note, sc, off):
         for key, nm in (("fwd_cluster", "FwdCluster"), ("aft_cluster", "AftCluster")):
             if nm in parms:
                 put("sec%d_%s" % (idx, key), float(parms[nm]), "截面聚类")
+        # 四象限塑形（见 _QUAD_PARM_KEYS）：不暴露给界面，但要跟着算例走
+        _capture_quad(comp, idx, parms)
 
     # 机头 / 机尾端截面：只接受"形状 + 该形状尺寸"（端盖选项实测无效，不做）
     for tail, src in ((0, xsecs[0]), (n + 1, xsecs[-1])):
@@ -348,6 +404,7 @@ def _map_fuselage(geom, put, note, sc, off):
                 put("sec%d_%s" % (tail, field), float(val) * k_sc, "端截面尺寸")
         if "XLocPercent" in parms:
             put("sec%d_xloc" % tail, float(parms["XLocPercent"]), "端截面位置")
+        _capture_quad(comp, tail, parms)
 
 
 def _map_wing(geom, role, put, ctx, note, where, sc, off):
@@ -456,6 +513,58 @@ def _map_pod(geom, put, note, sc, off):
     put("x_pos", (_num(geom, "X_Location", 3.6) - off[0]) * sc, "X 位置")
     put("y_pos", (_num(geom, "Y_Location", 3.2) - off[1]) * sc, "Y 位置")
     put("z_pos", (_num(geom, "Z_Location", -0.15) - off[2]) * sc, "Z 位置")
+
+
+def _map_nacelle(geom, put, note, sc, off):
+    """脚本自定义几何（Duct 这类）→ 短舱参数（2026-11-16）。
+
+    为什么要单独一条：源 b737 的发动机短舱是 OpenVSP 的 CustomGeom
+    （CustomScripts/Duct.vsppart，11 个 NACA 四位翼型截面沿环形脊线放样）。
+    它的参数是 Width/Height/Chord/ThickChord 这一套"脊线 + 翼型"口径，
+    跟我们"唇口/最大直径/尾喷"三尺寸不是同一种描述，逐参数对照没有意义。
+    所以只能按包围盒反推外形：
+
+        长度        ← BBox.X_Len
+        最大直径    ← BBox.Z_Len（短舱是回转体，垂向跨度就是最大直径）
+        唇口直径    ← 0.75 × 最大直径（脚本没暴露唇口，按真实涡扇的比例给初值）
+        尾喷直径    ← 0.55 × 最大直径（同上）
+        位置        ← BBox.X_Min 是唇口前缘，比 XForm.X_Location 可靠
+                      （自定义几何的 XForm 常是 0，实际位置由脚本算出来）
+
+    镜像件只给"正的一侧"：源文件的 Duct 是 Sym_Planar_Flag=2，一个件管左右两个，
+    这里取外侧边缘减去半径得到轴线位置。
+    """
+    bb = (geom.get("params") or {}).get("BBox") or {}
+    x_len = float(bb.get("X_Len") or 0.0)
+    z_len = float(bb.get("Z_Len") or 0.0)
+    dmax = z_len * sc if z_len > 0 else 2.2
+    length = x_len * sc if x_len > 0 else 3.8
+    if x_len <= 0 or z_len <= 0:
+        note("%s 的包围盒缺失，短舱尺寸按默认值（长 3.8 / 直径 2.2）" % (
+            geom.get("name") or "?"))
+    put("length", length, "长度")
+    put("max_diameter", dmax, "最大直径")
+    put("lip_diameter", dmax * 0.75, "唇口直径")
+    put("exit_diameter", dmax * 0.55, "尾喷直径")
+    note("%s 是脚本自定义几何，按包围盒反推成短舱：长 %.2f m、直径 %.2f m，"
+         "唇口/尾喷按最大直径的 0.75/0.55 推算" % (
+             geom.get("name") or "?", length, dmax))
+
+    x_min = float(bb.get("X_Min") or 0.0)
+    put("x_pos", (x_min - off[0]) * sc, "X 位置")
+    sym = abs(_num(geom, "Sym_Planar_Flag", 0.0)) >= 1.0
+    y_min = float(bb.get("Y_Min") or 0.0)
+    y_max = float(bb.get("Y_Max", (bb.get("Y_Min") or 0.0) + (bb.get("Y_Len") or 0.0)))
+    if sym:
+        # 镜像件：Y 跨度是"左右两件"的总跨度，轴线在"外缘 − 半径"处
+        outer = max(abs(y_min), abs(y_max)) * sc
+        put("y_pos", outer - dmax / 2.0, "Y 位置")
+    else:
+        put("y_pos", ((y_min + y_max) / 2.0 - off[1]) * sc, "Y 位置")
+    z_min = float(bb.get("Z_Min") or 0.0)
+    # Z_Min 是短舱最低点，轴线在"最低点 + 半径"处（回转体）
+    put("z_pos", (z_min - off[2]) * sc + dmax / 2.0, "Z 位置")
+    put("sym", "左右对称" if sym else "单侧", "布局")
 
 
 def _map_prop(geom, put, note, sc, off):
@@ -647,11 +756,17 @@ def map_descriptor(info, name=None, spec=None):
                 comp.params[key] = v
 
         if role == "fuselage":
-            _map_fuselage(geom, put, note, sc, off)
+            # 只有**主机身**才抄四象限塑形参数：座舱盖/吊挂/进气道这些件在
+            # FlyUI 里是按尺寸近似的（截面数、端部处理都对不上原件），把原件的
+            # 塑形参数硬套上去反而更歪（F-16 座舱盖体积 4%→17.5%，2026-11-17 实测）。
+            _map_fuselage(geom, put, note, sc, off,
+                          comp if geom is primary else None)
         elif role in ("main_wing", "htail", "vtail"):
             _map_wing(geom, role, put, ctx, note, label, sc, off)
         elif role == "pod":
             _map_pod(geom, put, note, sc, off)
+        elif role == "nacelle":
+            _map_nacelle(geom, put, note, sc, off)
         elif role == "propeller":
             _map_prop(geom, put, note, sc, off)
         _map_mass(comp, geom, note, label)

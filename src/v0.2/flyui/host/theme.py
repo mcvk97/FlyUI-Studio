@@ -74,12 +74,23 @@ LIGHT = {
 #   BODY   正文与可编辑控件（参数名、按钮、表格内容）
 #   DESC   辅助说明（单位、影响提示、表格副文本）
 #   MICRO  极小的角标与元信息（计数、徽标）
+# 字号阶梯（px）。2026-11-20 用户要求"有主次、不能过小"：
+# 原来是 16/14/13/12/11 —— 相邻两级只差 1 px，标题和正文看着差不多；
+# 而最小的 11 px 在 1366×768 的笔记本上基本是"糊成一片"。
+# 2026-11-21 用户复核：20/18 的顶部太抢，改成 18/16/14/13/12——
+# 相邻级差 2/2/1/1，既分得出主次，又不会有大小跳。
+#   TITLE 页面/对话框主标题（模型库大标题、关于框）
+#   HEAD  分区标题（部件树、显示、参数分组）与卡片标题
+#   BODY  正文：树节点、参数名、按钮、列表项
+#   DESC  次要说明：副标题、摘要、行内提示
+#   MICRO 最小：单位、角标、计数
+# 数值是**像素**，任何控件（QSS 或 QFont）读同一个令牌就该显示同样大小。
 FONT_SIZES = {
-    "TITLE": 16,
-    "HEAD": 14,
-    "BODY": 13,
-    "DESC": 12,
-    "MICRO": 11,
+    "TITLE": 18,
+    "HEAD": 16,
+    "BODY": 14,
+    "DESC": 13,
+    "MICRO": 12,
 }
 
 
@@ -177,6 +188,16 @@ QPushButton#themeSeg {{ background: {c['BG2']}; border: 1px solid {c['LINE']};
     border-radius: 5px; padding: 4px 10px; color: {c['TEXT_DIM']}; }}
 QPushButton#themeSeg:checked {{ background: {c['ACCENT_SOFT']}; color: {c['ACCENT_TEXT']};
     border-color: {c['ACCENT_LINE']}; font-weight: 600; }}
+/* 「显示模式」实体/线框：同一套分段按钮视觉（2026-11-18 用户要求并排勾选，不用下拉） */
+QPushButton#segBtn {{ background: {c['BG2']}; border: 1px solid {c['LINE']};
+    border-radius: 5px; padding: 4px 8px; color: {c['TEXT_DIM']};
+    font-size: {f['DESC']}px; }}
+QPushButton#segBtn:hover {{ border-color: {c['ACCENT']}; }}
+QPushButton#segBtn:checked {{ background: {c['ACCENT_SOFT']}; color: {c['ACCENT_TEXT']};
+    border-color: {c['ACCENT_LINE']}; font-weight: 600; }}
+/* 左栏上下分栏的拖动手柄：默认太细，抓不住 */
+QSplitter#SideSplit::handle {{ background: {c['BG1']}; height: 7px; }}
+QSplitter#SideSplit::handle:hover {{ background: {c['ACCENT_LINE']}; }}
 QTreeWidget, QTableWidget, QListWidget, QPlainTextEdit, QTextEdit {{
     background: {c['BG1']}; alternate-background-color: {c['BG_ALT']};
     border: 1px solid {c['LINE']}; border-radius: 6px; selection-background-color: {c['ACCENT_SOFT']};
@@ -460,7 +481,10 @@ def _font(size, bold=False):
             dpi = screen.logicalDotsPerInch() or dpi
     except Exception:            # noqa: BLE001  无窗口环境（如单测）时退回 96
         pass
-    f.setPointSizeF(size * dpi / 72.0)
+    # px → pt。2026-11-20 修：原来写成 size * dpi / 72（反了），13 px 被算成
+    # 17.3 pt ≈ 23 px —— 同一个 HEAD 令牌，QSS 里渲染 14 px、SectionTitle 里
+    # 渲染 25 px，"标题和正文没主次"有一半是这个来的。现在两边严格一致。
+    f.setPointSizeF(size * 72.0 / dpi)
     f.setBold(bold)
     return f
 

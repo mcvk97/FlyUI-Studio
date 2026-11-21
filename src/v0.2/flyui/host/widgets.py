@@ -35,6 +35,8 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QHBoxLayout, QLabel,
                                QLayout, QLineEdit, QSizePolicy, QSlider,
                                QToolButton, QWidget)
 
+from host import theme      # theme 不 import widgets，不存在循环依赖
+
 
 class NoWheelComboBox(QComboBox):
     """滚轮不改选项的下拉框。
@@ -166,7 +168,9 @@ class NumericField(QWidget):
         from PySide6.QtGui import QFont
         f = QFont("Consolas")
         f.setStyleHint(QFont.Monospace)
-        f.setPointSize(9)
+        # 数值是"要读准"的主角，不该比说明文字还小：跟正文同字号（px→pt）。
+        # 原来写死 9 pt ≈ 12 px，字号上调后正文 14 px，数字反而更小（2026-11-20）。
+        f.setPointSizeF(theme.FONT_SIZES["BODY"] * 72.0 / 96.0)
         self.edit.setFont(f)
         self.edit.setText(self._text())
         self.edit.installEventFilter(self)
@@ -192,8 +196,8 @@ class NumericField(QWidget):
         b.setText(text)
         b.setToolTip(tip)
         b.setCursor(Qt.PointingHandCursor)
-        b.setFixedWidth(22)
-        b.setFixedHeight(22)
+        b.setFixedWidth(26)
+        b.setFixedHeight(26)
         # 箭头用字号放大，不要靠图标：QToolButton 无图标时文字会垂直偏上，
         # 这里用 stylesheet 定死字号与对齐，两枚箭头在任何 DPI 下都一样大。
         f = b.font()
@@ -450,7 +454,9 @@ class SliderField(QWidget):
 
         self.field = NumericField(self._lo, self._hi, value, decimals=decimals,
                                   step=self._step, is_int=is_int, unit=unit)
-        self.field.setFixedWidth(96)
+        # 数字框宽度：两侧各有一枚 ◀/▶（26 px），字号上调后 96 px 只给数字
+        # 留 44 px，1234.5 这种就放不下了。给到 112（2026-11-20）。
+        self.field.setFixedWidth(112)
 
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)

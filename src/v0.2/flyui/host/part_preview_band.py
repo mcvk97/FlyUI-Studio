@@ -22,9 +22,11 @@ from PySide6.QtWidgets import (QHBoxLayout, QLabel, QPushButton, QSizePolicy,
 
 from host import theme
 from host.viewport import MeshViewport
-from host.widgets import NoWheelComboBox
+from host.widgets import ElidedLabel, NoWheelComboBox
 
-COLLAPSED_H = 30
+# 标题条高度跟着字号走：2026-11-20 字号上调后 30 px 装不下 18 px 的
+# 标题（上下会被切掉一半），抬到 34。
+COLLAPSED_H = 34
 DEFAULT_H = 250
 
 
@@ -57,49 +59,60 @@ class PartPreviewBand(QWidget):
         self.btn_min = QToolButton()
         self.btn_min.setText("▾")
         self.btn_min.setToolTip("最小化预览带")
-        self.btn_min.setFixedSize(18, 18)
+        self.btn_min.setFixedSize(22, 22)
         self.btn_min.clicked.connect(self.toggle_collapse)
         head.addWidget(self.btn_min)
 
         self.title = QLabel("部件预览")
+        # 标题不参与压缩（squeeze 会让它显示成"部件…"），留着自然宽度
+        self.title.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Preferred)
         head.addWidget(self.title)
 
-        self.lbl_stats = QLabel("")
-        head.addWidget(self.lbl_stats)
+        # 统计串（"三角面 4,208 · 7.05 × 1.76 × 1.62 m"）比标题长得多，
+        # 窗口一窄就被右边那排按钮压掉半句（2026-11-20 用户反馈"这一行字被遮挡"）。
+        # 换成会自动省略的标签 + 吃满剩余宽度：优先保证按钮完整、文字带省略号，
+        # 完整内容仍在 tooltip 里。
+        self.lbl_stats = ElidedLabel("")
+        self.lbl_stats.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        head.addWidget(self.lbl_stats, 1)
 
         self.btn_pin = QPushButton("钉住")
         self.btn_pin.setCheckable(True)
-        self.btn_pin.setFixedHeight(22)
+        self.btn_pin.setMinimumHeight(26)
         self.btn_pin.setToolTip("钉住当前部件：切换树上选中时预览不跟着变（对比改参前后用）")
         self.btn_pin.toggled.connect(self._on_pin)
         head.addWidget(self.btn_pin)
 
-        head.addStretch(1)
         self.tools = QWidget()
         tl = QHBoxLayout(self.tools)
         tl.setContentsMargins(0, 0, 0, 0)
         tl.setSpacing(4)
 
         self.cmb_view = NoWheelComboBox()
-        self.cmb_view.setFixedWidth(88)
-        self.cmb_view.setFixedHeight(22)
+        # 不再写死宽度：字号变大后 88 px 会把"等轴测"截成"等轴…"，
+        # 交给控件按内容自适应，只给一个下限。
+        self.cmb_view.setMinimumWidth(96)
+        self.cmb_view.setFixedHeight(26)
         self.cmb_view.currentIndexChanged.connect(self._on_view_pick)
         tl.addWidget(self.cmb_view)
 
         self.btn_fit = QPushButton("适配")
-        self.btn_fit.setFixedSize(46, 22)
+        self.btn_fit.setMinimumWidth(52)
+        self.btn_fit.setFixedHeight(26)
         self.btn_fit.setToolTip("让部件铺满预览区")
         self.btn_fit.clicked.connect(self._fit)
         tl.addWidget(self.btn_fit)
 
         self.btn_clip = QPushButton("剖切")
         self.btn_clip.setCheckable(True)
-        self.btn_clip.setFixedSize(50, 22)
+        self.btn_clip.setMinimumWidth(52)
+        self.btn_clip.setFixedHeight(26)
         self.btn_clip.toggled.connect(self._toggle_clip)
         tl.addWidget(self.btn_clip)
 
         self.btn_float = QPushButton("放大")
-        self.btn_float.setFixedSize(46, 22)
+        self.btn_float.setMinimumWidth(52)
+        self.btn_float.setFixedHeight(26)
         self.btn_float.setToolTip("在独立大窗口中查看（细节校对用）")
         tl.addWidget(self.btn_float)
 
@@ -146,8 +159,10 @@ class PartPreviewBand(QWidget):
 
     def apply_theme(self):
         self.title.setStyleSheet(
-            f"font-weight:600;font-size:{theme.FONT_SIZES['BODY']}px;")
-        self.lbl_stats.setStyleSheet(f"color:{theme.TEXT_DIM};font-size:{theme.FONT_SIZES['MICRO']}px;")
+            f"font-weight:600;font-size:{theme.FONT_SIZES['HEAD']}px;"
+            f"color:{theme.TEXT};")
+        self.lbl_stats.setStyleSheet(
+            f"color:{theme.TEXT_DIM};font-size:{theme.FONT_SIZES['DESC']}px;")
         self.empty.setStyleSheet(f"color:{theme.TEXT_DIM};font-size:{theme.FONT_SIZES['DESC']}px;")
         self.btn_min.setStyleSheet(
             f"QToolButton{{border:none;color:{theme.TEXT_DIM};font-size:{theme.FONT_SIZES['DESC']}px;}}"

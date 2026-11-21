@@ -343,9 +343,10 @@ def check_quality(vsp, W, rep, tmp, p, tol):
     """网格档位：fine 必须真的加密（面数涨），standard 不碰 Tess。"""
     def tris_of(level):
         vsp.ClearVSPModel()
-        g = W.build_wing(vsp, dict(p), {})
-        if level:
-            W.apply_quality(vsp, g, level)
+        # 2026-11-16：密度必须**在构建时**传给 builder。以前是在 build 之后补写
+        # Tess，但 builder 内部已经 Update 过，内核会忽略这些参数（机身实测
+        # 两个档位的截面环位置一模一样）——这条对照因此变成了假通过。
+        g = W.build_wing(vsp, dict(p), {}, quality=level)
         vsp.Update()
         W.purge(vsp)
         b = stl_bounds(vsp, os.path.join(tmp, "q_%s.stl" % (level or "std")))

@@ -75,7 +75,7 @@ class ExportPanel(QWidget):
         self.blk_vsp3 = _Block("OpenVSP 工程（.vsp3）",
                                "算例的核心文件，保存时自动写回；这里可再导一份副本。")
         self.btn_vsp3 = QPushButton("导出 .vsp3")
-        self.btn_vsp3.setFixedHeight(26)
+        self.btn_vsp3.setFixedHeight(28)
         self.blk_vsp3.row.addWidget(self.btn_vsp3)
         self.blk_vsp3.row.addStretch(1)
         lay.addWidget(self.blk_vsp3)
@@ -86,9 +86,9 @@ class ExportPanel(QWidget):
         self.cmb_stl = NoWheelComboBox()
         self.cmb_stl.addItem("二进制（体积小）", True)
         self.cmb_stl.addItem("ASCII（文本可读）", False)
-        self.cmb_stl.setFixedHeight(26)
+        self.cmb_stl.setFixedHeight(28)
         self.btn_stl = QPushButton("导出 STL")
-        self.btn_stl.setFixedHeight(26)
+        self.btn_stl.setFixedHeight(28)
         self.blk_stl.row.addWidget(self.cmb_stl, 1)
         self.blk_stl.row.addWidget(self.btn_stl)
         lay.addWidget(self.blk_stl)
@@ -98,7 +98,7 @@ class ExportPanel(QWidget):
                                 "前视 / 俯视 / 侧视 / 等轴测，A4 无标注，300 dpi。"
                                 "PDF 为位图版（运行环境无矢量导出器）。")
         self.btn_views = QPushButton("导出三视图")
-        self.btn_views.setFixedHeight(26)
+        self.btn_views.setFixedHeight(28)
         self.blk_views.row.addWidget(self.btn_views)
         self.blk_views.row.addStretch(1)
         lay.addWidget(self.blk_views)
@@ -107,7 +107,7 @@ class ExportPanel(QWidget):
         self.blk_csv = _Block("参数表（CSV）",
                               "含逐截面 / 逐段参数与质量口径，UTF-8 BOM，可直接进 Excel。")
         self.btn_csv = QPushButton("导出参数表")
-        self.btn_csv.setFixedHeight(26)
+        self.btn_csv.setFixedHeight(28)
         self.blk_csv.row.addWidget(self.btn_csv)
         self.blk_csv.row.addStretch(1)
         lay.addWidget(self.blk_csv)
@@ -116,7 +116,7 @@ class ExportPanel(QWidget):
         self.blk_parts = _Block("分件网格（STL/OBJ）",
                                 "逐件导出，按部件名命名。尚未实现（P1）。")
         self.btn_parts = QPushButton("暂未实现")
-        self.btn_parts.setFixedHeight(26)
+        self.btn_parts.setFixedHeight(28)
         self.btn_parts.setEnabled(False)
         self.blk_parts.row.addWidget(self.btn_parts)
         self.blk_parts.row.addStretch(1)

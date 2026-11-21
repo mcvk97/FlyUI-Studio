@@ -247,9 +247,22 @@ def one(eng, template, tmp):
     # ---- 逐件体积（螺旋桨改比直径 + 叶数，见 prop_refs 的说明）
     new_vols = rebuilt_volumes(out)
     bad, worst_part, prop_notes = [], ("-", 0.0, 0, 0), []
+    # 表示方式变了的件（模板显式声明）：体积不可比，如实报告而不是放宽阈值
+    incomparable = {}
+    for item in (template.get("volume_incomparable") or []):
+        if isinstance(item, dict) and item.get("part"):
+            incomparable[item["part"]] = item.get("why") or ""
+        elif isinstance(item, str):
+            incomparable[item] = ""
+    skipped_vol = []
     for i, (part, sv) in enumerate(zip(spec.get("parts") or [], src_vols)):
         nm = part.get("name")
         role = part.get("role")
+        if nm in incomparable:
+            cur_v = new_vols[i] if i < len(new_vols) else None
+            skipped_vol.append("%s（源 %.3f → 重建 %.3f m³）" % (
+                nm, float(sv or 0.0), float(cur_v or 0.0)))
+            continue
         if role == "propeller":
             ref = props[i] if i < len(props) else None
             cur = (comps[i].get("params") or {}) if i < len(comps) else {}
@@ -276,6 +289,8 @@ def one(eng, template, tmp):
             bad.append("%s %.1f%%" % (nm, d * 100))
     ok_vol = not bad
     vol_extra = ""
+    if skipped_vol:
+        vol_extra += "；体积不可比（换了表示方式）：" + "、".join(skipped_vol)
     if prop_notes:
         vol_extra = "（%s，直径与叶数已核）" % "；".join(prop_notes[:2])
     if tol.get("volume_why") and not bad:

@@ -33,6 +33,9 @@ src/v0.2/flyui/tools/verify_*_result.json
 *.vsp3.tmp
 *.vsp3.bak
 Unnamed_CompGeom.*
+# CompGeom 跑模板验收时会在 vsp3 旁边写一份逐件几何报告（派生物）
+*_CompGeom.csv
+*_CompGeom.txt
 src/v0.2/flyui/tools/probe_result.json
 
 # ---- 技术验证（M0 已完成，脚本已被 infra/kernel 取代，仅本地留档）----

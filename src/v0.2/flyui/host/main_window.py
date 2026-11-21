@@ -11,7 +11,8 @@ import time
 
 from PySide6.QtCore import QSettings, Qt, QTimer, QSize
 from PySide6.QtGui import QAction, QActionGroup, QColor, QKeySequence, QShortcut
-from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QFileDialog, QFrame,
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QDialog,
+                               QFileDialog, QFrame,
                                QHBoxLayout, QHeaderView, QSizePolicy,
                                QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
                                QProgressBar, QPushButton, QPlainTextEdit, QSplitter, QStackedWidget,
@@ -29,6 +30,7 @@ CASE_FILE_NAME = "case.json"
 
 from host import icons
 from host import dialogs, theme
+from core.model.case import ROLE_LABELS
 from host.bridge import Bridge
 from host.function_rail import FUNCTIONS, FunctionRail
 from host.panels.data_panel import DataPanel
@@ -40,10 +42,10 @@ from host.part_preview import PartPreview
 from host.part_preview_band import PartPreviewBand
 from host.theme import Badge, SectionTitle
 from host.viewport import MeshViewport
-from host.widgets import NoWheelComboBox
+from host.widgets import ElidedLabel, FlowLayout, NoWheelComboBox
 
 ROLE_ICON = {"fuselage": "◍", "main_wing": "⌒", "htail": "⌒", "vtail": "⌇",
-             "pod": "◉", "propeller": "✳"}
+             "pod": "◉", "nacelle": "◎", "propeller": "✳"}
 
 # 可添加的部件类型说明（业务文案，容量与数量由 model.modules 命令给出）
 ADD_HINTS = {
@@ -51,7 +53,8 @@ ADD_HINTS = {
     "main_wing": "产生升力的主要升力面",
     "htail": "纵向配平与俯仰稳定",
     "vtail": "航向稳定性",
-    "pod": "动力装置整流罩，可多个",
+    "pod": "动力装置整流罩（椭球体，外形不可细调）",
+    "nacelle": "发动机短舱：唇口 / 最大直径 / 尾喷三段可调",
 }
 
 # 问题码 → (树上状态列的短标签, 严重度)。
@@ -442,11 +445,11 @@ class MainWindow(QMainWindow):
         # 挂到工具栏上会随操作忽宽忽窄，把后面所有东西推来推去。
         self.btn_undo = QToolButton()
         self.btn_undo.setToolTip("撤销（Ctrl+Z）")
-        self.btn_undo.setFixedSize(26, 22)
+        self.btn_undo.setFixedSize(28, 26)
         self.btn_undo.clicked.connect(self._undo)
         self.btn_redo = QToolButton()
         self.btn_redo.setToolTip("重做（Ctrl+Y）")
-        self.btn_redo.setFixedSize(26, 22)
+        self.btn_redo.setFixedSize(28, 26)
         self.btn_redo.clicked.connect(self._redo)
         for b, name in ((self.btn_undo, "undo"), (self.btn_redo, "redo")):
             # 全局 QToolButton 带 padding: 5px 9px，26 px 宽的按钮扣掉边距
@@ -523,7 +526,19 @@ class MainWindow(QMainWindow):
         lay = QVBoxLayout(w)
         lay.setContentsMargins(10, 8, 6, 8)
         lay.setSpacing(6)
-        lay.addWidget(SectionTitle("部件树"))
+
+        # 部件树与「显示」区放进**可上下拖动的分栏**（2026-11-18 用户要求）：
+        # 左栏只有 218 px，部件一多，树就把下面的显示区挤扁——"网格密度"那行字
+        # 直接被裁掉一半。现在用户自己拖分配比例，也能把任一块收起来。
+        self.side_split = QSplitter(Qt.Vertical)
+        self.side_split.setObjectName("SideSplit")
+        self.side_split.setChildrenCollapsible(False)
+
+        top = QWidget()
+        tl = QVBoxLayout(top)
+        tl.setContentsMargins(0, 0, 0, 0)
+        tl.setSpacing(6)
+        tl.addWidget(SectionTitle("部件树"))
 
         # 「添加部件」：一个按钮 + 下拉菜单。
         # 放在部件树正上方而不是工具栏——添加的对象就在下面这棵树里，
@@ -538,7 +553,7 @@ class MainWindow(QMainWindow):
         self.menu_add = QMenu(self.btn_add)
         self.btn_add.setMenu(self.menu_add)
         self.menu_add.aboutToShow.connect(lambda: self._populate_add_menu(self.menu_add))
-        lay.addWidget(self.btn_add)
+        tl.addWidget(self.btn_add)
 
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels(["部件", "状态"])
@@ -549,9 +564,19 @@ class MainWindow(QMainWindow):
         self.tree.setAlternatingRowColors(True)
         self.tree.setRootIsDecorated(True)
         self.tree.setToolTip("双击把部件钉到下方预览带；右键可放大到独立窗口")
-        lay.addWidget(self.tree, 1)
+        # 关掉横向滚动条（2026-11-18）：两列本来就是"名称 + 状态"，宽度写死会
+        # 撑出一条横条，白占一行高度还显得界面毛糙；超长名字按省略号处理。
+        self.tree.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.tree.setTextElideMode(Qt.ElideRight)
+        self.tree.setMinimumHeight(120)
+        tl.addWidget(self.tree, 1)
 
-        lay.addWidget(SectionTitle("显示"))
+        bottom = QWidget()
+        bl = QVBoxLayout(bottom)
+        bl.setContentsMargins(0, 0, 0, 0)
+        bl.setSpacing(6)
+        bl.addWidget(SectionTitle("显示"))
+
         self.lst_visible = QTreeWidget()
         self.lst_visible.setHeaderLabels(["部件", "可见"])
         # 列 0 吃掉剩余宽度，列 1 固定：勾选框正好落在「可见」列头下面。
@@ -559,58 +584,79 @@ class MainWindow(QMainWindow):
         self.lst_visible.header().setSectionResizeMode(0, QHeaderView.Stretch)
         self.lst_visible.header().setSectionResizeMode(1, QHeaderView.Fixed)
         self.lst_visible.setColumnWidth(1, 56)
-        self.lst_visible.setMaximumHeight(160)
-        lay.addWidget(self.lst_visible)
+        # 可伸缩（原来写死 maximumHeight=160）：分栏拖大时这张表跟着长，
+        # 只有一两个部件时也不会白占一块空白。
+        self.lst_visible.setMinimumHeight(60)
+        self.lst_visible.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.lst_visible.setTextElideMode(Qt.ElideRight)
+        bl.addWidget(self.lst_visible, 1)
 
         # ---- 显示控制（2026-11-08 用户要求放在部件树下方）----
-        # 显示模式 / 边界线 / 名称标注属于纯显示；网格密度不是——它同时影响
-        # CompGeom/MassProp/VSPAERO 的离散精度，所以放在这里但文案写清楚。
+        # 2026-11-18 用户改了两处：①显示模式改成**并排勾选**（不用下拉，少一次点击、
+        # 一眼能看出当前是哪个）；②控件区不再挤成一行——左栏只有 218 px，
+        # 标题 + 控件再加固定 56 px 缩进必然压字，现在标题放左边、控件放右边，
+        # 复选框改用 FlowLayout 自动换行。
         box = QWidget()
-        bl = QVBoxLayout(box)
-        bl.setContentsMargins(0, 6, 0, 0)
-        bl.setSpacing(5)
+        bl2 = QVBoxLayout(box)
+        bl2.setContentsMargins(0, 2, 0, 0)
+        bl2.setSpacing(5)
 
-        # 一行一个控件：左栏只有 218 px，把「显示 下拉 勾选 勾选」挤在一行
-        # 会直接压字（实测下拉右缘 116 > 勾选框左缘 103）。
         row1 = QHBoxLayout()
-        row1.setSpacing(6)
+        row1.setSpacing(5)
         cap1 = QLabel("显示模式")
-        cap1.setFixedWidth(56)
+        cap1.setFixedWidth(52)
         row1.addWidget(cap1)
-        self.cmb_disp = NoWheelComboBox()
-        self.cmb_disp.addItems(["实体曲面", "线框"])
-        self.cmb_disp.setToolTip("预览的绘制方式（实体曲面 / 线框）")
-        row1.addWidget(self.cmb_disp, 1)
-        bl.addLayout(row1)
+        grp = QButtonGroup(w)
+        grp.setExclusive(True)
+        self.btn_surface = QPushButton("实体")
+        self.btn_wire = QPushButton("线框")
+        for b, tip in ((self.btn_surface, "实体曲面（默认）"),
+                       (self.btn_wire, "线框：只看面片，方便检查网格")):
+            b.setObjectName("segBtn")
+            b.setCheckable(True)
+            b.setToolTip(tip)
+            b.setMinimumHeight(24)
+            b.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            grp.addButton(b)
+            row1.addWidget(b, 1)
+        self.btn_surface.setChecked(True)
+        self.btn_disp_group = grp
+        bl2.addLayout(row1)
 
-        row2 = QHBoxLayout()
-        row2.setSpacing(6)
-        pad = QLabel("")
-        pad.setFixedWidth(56)
-        row2.addWidget(pad)
+        # 复选框用流式布局：218 px 下正好一行，侧栏拖窄时自动换行而不是被裁掉
+        flow = FlowLayout(hspacing=10, vspacing=3)
         self.chk_edges = QCheckBox("部件边界线")
         self.chk_edges.setToolTip("显示部件特征边（线框模式下自动不叠）")
         self.chk_labels = QCheckBox("部件名称")
         self.chk_labels.setToolTip("在部件上方标注名称")
-        row2.addWidget(self.chk_edges)
-        row2.addWidget(self.chk_labels)
-        row2.addStretch(1)
-        bl.addLayout(row2)
+        flow.addWidget(self.chk_edges)
+        flow.addWidget(self.chk_labels)
+        bl2.addLayout(flow)
 
         row3 = QHBoxLayout()
-        row3.setSpacing(6)
+        row3.setSpacing(5)
         cap3 = QLabel("网格密度")
-        cap3.setFixedWidth(56)
+        cap3.setFixedWidth(52)
         row3.addWidget(cap3)
-        self.cmb_quality = NoWheelComboBox()
-        self.cmb_quality.addItems(["草稿", "标准", "精细"])
-        self.cmb_quality.setCurrentIndex(1)
-        self.cmb_quality.setToolTip(
-            "网格密度：只影响预览网格的面数（标准 = OpenVSP 原生密度）。\n"
-            "面积、体积、质量与气动分析始终按原生密度计算，不受此项影响。")
-        row3.addWidget(self.cmb_quality, 1)
-        bl.addLayout(row3)
-        lay.addWidget(box)
+        # 2026-11-16 用户定：**取消三档**，预览统一用高密度。
+        # 2026-11-18 补：这个标签要能自动省略——写全"高精度（预览专用）"
+        # 在 218 px 里放不下，右半边会被硬裁掉（用户反馈"右边的字被挡住"）。
+        self.lbl_quality = ElidedLabel("高精度")
+        self.lbl_quality.setToolTip(
+            "预览网格：机身/翼面周向 48 段、纵向 20 段、螺旋桨按源文件密度。\n"
+            "面积、体积、质量与气动分析始终按 OpenVSP 原生密度计算，不受此项影响。")
+        row3.addWidget(self.lbl_quality, 1)
+        bl2.addLayout(row3)
+
+        bl.addWidget(box)
+
+        self.side_split.addWidget(top)
+        self.side_split.addWidget(bottom)
+        # 默认 3:2：树占大头，显示区够放三行控件
+        self.side_split.setStretchFactor(0, 3)
+        self.side_split.setStretchFactor(1, 2)
+        self.side_split.setSizes([420, 280])
+        lay.addWidget(self.side_split, 1)
 
         row.addWidget(w, 1)
         return holder
@@ -705,15 +751,19 @@ class MainWindow(QMainWindow):
         self.act_axes.toggled.connect(lambda v: self.viewport.set_axes(v))
         self.act_edges.toggled.connect(lambda v: self.viewport.set_edges_visible(v))
         self.act_labels.toggled.connect(lambda v: self.viewport.set_labels_visible(v))
-        self.act_surface.triggered.connect(lambda: self.cmb_disp.setCurrentIndex(0))
-        self.act_wire.triggered.connect(lambda: self.cmb_disp.setCurrentIndex(1))
+        # 「视图」菜单与下方分段按钮保持同步：两处都是"设成哪个模式"，
+        # 按钮的 toggled 会走 _on_display_mode，菜单只负责按下按钮
+        self.act_surface.triggered.connect(lambda: self.btn_surface.setChecked(True))
+        self.act_wire.triggered.connect(lambda: self.btn_wire.setChecked(True))
         # 视口里点选部件 → 树上跟着选中（双向联动：树→视口是底色高亮）
         self.viewport.partPicked.connect(self._on_part_picked)
         # 显示区控件（树下方）——与「视图」菜单里的同名动作保持同步
-        self.cmb_disp.currentIndexChanged.connect(self._on_display_mode)
+        self.btn_surface.toggled.connect(
+            lambda on: on and self._on_display_mode("surface"))
+        self.btn_wire.toggled.connect(
+            lambda on: on and self._on_display_mode("wireframe"))
         self.chk_edges.toggled.connect(self._on_edges_toggled)
         self.chk_labels.toggled.connect(self._on_labels_toggled)
-        self.cmb_quality.currentIndexChanged.connect(self._on_quality_changed)
         self.act_about.triggered.connect(self._about)
         self.act_cmds.triggered.connect(self._show_commands)
         self.act_undo.triggered.connect(self._undo)
@@ -766,17 +816,26 @@ class MainWindow(QMainWindow):
     def _sync_section_highlight(self, comp=None):
         """按当前部件/当前截面刷新 3D 高亮环。
 
-        只有机身有"截面环"这个概念（翼面的截面是沿展向切），
-        且只在参数功能区可见时显示——切到报告页还挂着一圈线会莫名其妙。
+        机身切"沿轴线的站位"，翼面切"沿展向的站"——两者几何口径不同，但用户
+        的心理模型是同一个："我点的这一截面，在 3D 里是哪一圈"。所以两种部件
+        都要画，不能像以前那样只画机身（2026-11-16 用户反馈：选机翼截面没反应）。
+        只在参数功能区可见时显示——切到报告页还挂着一圈线会莫名其妙。
         """
         ed = getattr(self.params, "_sec_editor", None)
-        if (comp is None or comp.get("role") != "fuselage"
+        role = (comp or {}).get("role")
+        if (comp is None or role not in ("fuselage", "main_wing", "htail", "vtail")
                 or ed is None or not ed.isVisible()
                 or self.current_function() != "params"):
             self.viewport.clear_section()
             return
-        index = max(0, ed._index - 1)
         params = comp.get("params") or {}
+        if role != "fuselage":
+            # 翼面：第 index 段（1 起）的梢部站位 = 前几段展长之和
+            self.viewport.show_wing_section(comp["name"], max(1, int(ed._index)), params)
+            if not getattr(self.viewport, "_section_from_mesh", False):
+                self._status("该部件网格未加载，翼面截面轮廓暂时无法显示", theme.WARN)
+            return
+        index = max(0, ed._index - 1)
         length = float(params.get("length", 8.5) or 8.5)
         n = max(1, int(params.get("sec_count", 1) or 1))
         prev = float(params.get("sec%d_xloc" % index, 0.0) or 0.0) if index >= 1 else 0.0
@@ -858,7 +917,11 @@ class MainWindow(QMainWindow):
             self.lbl_rev.setToolTip(
                 f"Python {env['python']} · 后端 {env.get('backend')}")
         self._refresh_license()
+        # 顺序有讲究：`model.setQuality` 是"需要已打开算例"的命令（内部走 _ensure_ctx），
+        # 放在 _restore_startup 之前会直接弹「尚未打开算例」——2026-11-16 实测就是这个
+        # 顺序写错，导致一启动就报错。必须先有算例，再写密度配置。
         self._restore_startup()
+        self._apply_quality()
 
     def _restore_startup(self):
         """启动 = 空白画布（2026-11-14 用户定）。
@@ -872,6 +935,10 @@ class MainWindow(QMainWindow):
         """
         self._wipe_session_draft()
         self._new_case(silent=True, template="blank", name="未命名算例")
+        # 2026-11-16 用户定：**没打开算例时默认落在模型库**。
+        # 空白画布上什么也没有，用户第一个动作必然是"挑一个机型"，把模型库
+        # 直接摆在面前，比让他先去左栏找"模型"少一步。
+        self._set_function("model")
         return False
 
     def _wipe_session_draft(self):
@@ -1993,10 +2060,26 @@ class MainWindow(QMainWindow):
             issues = self._issues_by_cid.get(cid) or []
             if not issues:
                 continue
-            worst = "error" if any(i.get("severity") == "error" for i in issues) else "warn"
+            # 「模板自带相交」不算问题：b737 载入就把机身↔短舱、短舱↔吊挂这几对标成
+            # 琥珀色"穿模"，用户会以为模型坏了（2026-11-16 实测：状态条 0 错误，
+            # 树上却挂了 6 个⚠）。这类只在**没有别的真问题**时单独写一行灰色说明。
+            real = [i for i in issues
+                    if not i.get("known") and i.get("severity") != "info"]
+            known = [i for i in issues if i.get("known")]
+            if not real:
+                if known:
+                    it.setText(1, "自带相交 %d" % len(known))
+                    color = QColor(theme.TEXT_DIM)
+                    it.setForeground(0, color)
+                    it.setForeground(1, color)
+                    it.setToolTip(0, "\n".join(
+                        "［模板自带］" + str(i.get("text") or "") for i in known)
+                        + "\n\n原模型里就是这样，不计为穿模")
+                continue
+            worst = "error" if any(i.get("severity") == "error" for i in real) else "warn"
             color = QColor(theme.ERR if worst == "error" else theme.WARN)
-            short = ISSUE_SHORT.get(issues[0].get("code"), ("需检查", "warn"))[0]
-            extra = f" 等 {len(issues)} 项" if len(issues) > 1 else ""
+            short = ISSUE_SHORT.get(real[0].get("code"), ("需检查", "warn"))[0]
+            extra = f" 等 {len(real)} 项" if len(real) > 1 else ""
             it.setText(1, f"{'✕' if worst == 'error' else '⚠'} {short}{extra}")
             it.setForeground(0, color)
             it.setForeground(1, color)
@@ -2082,7 +2165,14 @@ class MainWindow(QMainWindow):
     def _select_id(self, cid):
         it = getattr(self, "_tree_items", {}).get(cid)
         if it is not None:
+            # 父节点可能收起着：光 setCurrentItem 会把选中行藏在折叠起来的父件里，
+            # 用户看不到"选中的到底是哪一件"。所以逐级展开 + 滚动到可见。
+            p = it.parent()
+            while p is not None:
+                p.setExpanded(True)
+                p = p.parent()
             self.tree.setCurrentItem(it)
+            self.tree.scrollToItem(it)
 
     # ---------------------------------------------------------------- 交互
 
@@ -2195,17 +2285,24 @@ class MainWindow(QMainWindow):
             self._status("已粘贴为同级副本", theme.OK)
 
     def _on_part_picked(self, name):
-        """视口里点中部件 → 树上跟着选中它。
+        """视口里点中部件 → 树上跟着选中它，并在状态条点名。
 
         点空白处不发名字（视口那边发空串），这里直接忽略：用户点空白通常
         是想转视角，不是想取消选中；取消选中用 Esc 或点树上的空白。
+
+        2026-11-16 用户要求"点完要知道自己选的是哪一件"，所以这里除了选中，
+        还把「部件名 + 类型」写进状态条——树上那行可能被折叠在展开树里，
+        状态条是唯一总会出现在屏幕上的回执。
         """
         if not name:
             return
         comps = (self.call_state() or {}).get("components", [])
-        cid = next((c["id"] for c in comps if c["name"] == name), None)
-        if cid:
-            self._select_id(cid)
+        comp = next((c for c in comps if c["name"] == name), None)
+        if not comp:
+            return
+        self._select_id(comp["id"])
+        role_cn = ROLE_LABELS.get(comp.get("role"), comp.get("role") or "")
+        self._status("已选中：%s（%s）" % (name, role_cn), theme.ACCENT)
 
     def _apply_view_toggles(self):
         """把菜单里的初始勾选状态真正应用给视口（只做一次）。"""
@@ -2216,9 +2313,13 @@ class MainWindow(QMainWindow):
 
     # ---------- 显示控制（部件树下方，2026-11-08） ----------
 
-    def _on_display_mode(self, idx):
-        """实体/线框：主视口 + 部件预览带 + 所有已开的独立预览一起切。"""
-        mode = "wireframe" if idx == 1 else "surface"
+    def _on_display_mode(self, mode):
+        """实体/线框：主视口 + 部件预览带 + 所有已开的独立预览一起切。
+
+        入参是模式名（surface / wireframe），不是下拉框下标——
+        2026-11-18 起控件换成两个并排勾选按钮，没有下标这回事了。
+        """
+        mode = "wireframe" if mode in ("wireframe", 1, True) else "surface"
         self._display_mode = mode
         self.viewport.set_display_mode(mode)
         self.preview_band.set_display_mode(mode)
@@ -2226,7 +2327,13 @@ class MainWindow(QMainWindow):
             vp = getattr(pv, "viewport", None)
             if vp is not None:
                 vp.set_display_mode(mode)
-        (self.act_wire if idx == 1 else self.act_surface).setChecked(True)
+        # 菜单勾选与按钮状态互相跟随（任意一处改，另一处跟着走）
+        wire = mode == "wireframe"
+        self.act_wire.setChecked(wire)
+        self.act_surface.setChecked(not wire)
+        btn = self.btn_wire if wire else self.btn_surface
+        if not btn.isChecked():
+            btn.setChecked(True)
 
     def _on_edges_toggled(self, on):
         self.act_edges.setChecked(bool(on))
@@ -2236,14 +2343,20 @@ class MainWindow(QMainWindow):
         self.act_labels.setChecked(bool(on))
         self.viewport.set_labels_visible(on)
 
-    def _on_quality_changed(self, idx):
-        """网格密度：会改变 CompGeom/质量的离散结果，所以要重建。"""
-        level = ("draft", "standard", "fine")[max(0, min(2, int(idx)))]
-        r = self._call("model.setQuality", {"level": level})
-        if r:
-            self._build()
-            self._status("预览网格密度：%s（只影响预览面数）"
-                         % self.cmb_quality.currentText(), theme.ACCENT)
+    def _apply_quality(self):
+        """固定按"高精度"预览（2026-11-16 取消三档后只剩这一个值）。
+
+        仍然走 model.setQuality 命令而不是写死在内核里：这条命令管的是
+        `ctx.config["render_quality"]`，验收脚本（verify_mapping 的档位对照）
+        还要能用 draft/fine 跑差异，命令本身不能删。
+
+        容错：这是"默认值"级别的设置，失败也不该弹「操作未完成」挡住用户
+        ——后端默认值本来就是 standard，调用失败的效果与成功完全一样。
+        """
+        try:
+            self.engine.call("model.setQuality", {"level": "standard"})
+        except Exception:                # noqa: BLE001
+            pass
 
     def _copy_shortcut(self):
         """Ctrl+C：焦点在输入框里就让输入框自己复制文本。"""

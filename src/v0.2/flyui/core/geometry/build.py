@@ -445,9 +445,12 @@ def set_quality(level):
     _QUALITY[0] = level if level in _QUALITY_SPAN else "standard"
 
 
+# 短舱（nacelle）在解析后端复用"绕 X 轴旋转体"的吊舱实现：这条路径只在
+# 没有 OpenVSP 的机器上兜底，界面已标注"几何不可用于工程判断"，不必为它
+# 再写一套独立的放样（多截面口径由内核路径负责，见 worker.build_nacelle）。
 BUILDERS = {"fuselage": build_fuselage, "wing": build_wing, "pod": build_pod,
             "main_wing": build_wing, "htail": build_wing, "vtail": build_wing,
-            "propeller": build_prop}
+            "propeller": build_prop, "nacelle": build_pod}
 
 
 def build_component(comp):

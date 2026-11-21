@@ -65,8 +65,18 @@ class ParamRow(QWidget):
         self.desc.setStyleSheet(
             f"color:{theme.TEXT_DIM};font-size:{theme.FONT_SIZES['DESC']}px;")
         head.addWidget(self.desc, 1)
+
+        # 单位单独一个标签、固定在最右（2026-11-20）：
+        # 原来把"单位 m"拼在说明文字末尾，说明一长就被省略号吃掉——
+        # 用户看到"单位 …"，读不出这个数是米还是度。单位只有一两个字，
+        # 独占一小格比跟着说明滚动可靠得多。
+        self.unit = QLabel("")
+        self.unit.setFixedWidth(34)
+        self.unit.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        head.addWidget(self.unit)
         lay.addLayout(head)
 
+        self.set_unit(unit)
         self.control = QWidget()
         self.control_lay = QHBoxLayout(self.control)
         self.control_lay.setContentsMargins(0, 0, 0, 0)
@@ -81,6 +91,12 @@ class ParamRow(QWidget):
             if w is not None:
                 w.setParent(None)
         self.control_lay.addWidget(widget)
+
+    def set_unit(self, text):
+        """单位：「m」「deg」「片」这些。空单位（类别型参数）不占视觉重量。"""
+        self.unit.setText(text or "")
+        self.unit.setStyleSheet(
+            f"color:{theme.TEXT_MUTE};font-size:{theme.FONT_SIZES['MICRO']}px;")
 
     def set_desc(self, text):
         self.desc.setText(text)
@@ -445,15 +461,11 @@ class ParamPanel(QWidget):
         impact = spec.get("impact") or ""
         mark = self._marks.get(key)
 
-        # 说明文字 = 参数说明 + 影响提示 + 单位
-        bits = []
-        if desc:
-            bits.append(desc)
-        if unit:
-            bits.append("单位 " + unit)
-        desc_text = "　".join(bits)
+        # 说明文字只放"这个参数是干什么的"；单位单独占最右一小格
+        # （拼在说明末尾会被省略号吃掉，2026-11-20 修）
+        desc_text = desc or ""
 
-        row = ParamRow(("⚠ " if mark else "") + cn, desc_text)
+        row = ParamRow(("⚠ " if mark else "") + cn, desc_text, unit)
         row.setToolTip("\n".join(x for x in (desc, impact) if x))
         if mark:
             row.mark_invalid(True)

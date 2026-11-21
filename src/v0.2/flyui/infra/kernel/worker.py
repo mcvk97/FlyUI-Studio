@@ -303,9 +303,11 @@ def parse_naca4(name):
     return 0.02, 0.4, 0.12
 
 
-def build_fuselage(vsp, p, hits, ref=None):
+def build_fuselage(vsp, p, hits, ref=None, quality=None, sect=None):
     g = vsp.AddGeom("FUSELAGE")
     vsp.SetGeomName(g, "fuselage")
+    # 网格密度必须在这里写：本函数内部会 Update 十几次，之后再写 Tess 无效。
+    apply_quality(vsp, g, quality, "body")
     hits["length"] = setp(vsp, g, "Design", "Length", p.get("length", 8.5))
     # **必须先 Update 再插站位**（2026-11-14 实测）：InsertXSec 会把新站位按
     # "当前"长度换算成绝对位置，而 Length 刚写下去还没生效时，OpenVSP 用的是
@@ -505,6 +507,16 @@ def build_fuselage(vsp, p, hits, ref=None):
             sizes.append(round(scale, 3))
         except Exception:               # noqa: BLE001
             pass
+        # 四象限塑形参数（2026-11-17）：反解读出来的"截面处曲面怎么离开这个截面"。
+        # 少了它们，机头会从"圆钝雷达罩"变成"尖锥"（实测 x<0.06 m 内半径
+        # 0.048 而不是 0.150）。这里只做"有就写回"，没有就用内核默认。
+        quad = p.get("sec%d_quad" % idx)
+        if isinstance(quad, dict):
+            for name, val in quad.items():
+                try:
+                    vsp.SetParmVal(vsp.GetXSecParm(xsec, name), float(val))
+                except Exception:     # noqa: BLE001
+                    pass
     vsp.Update()
     hits["section_sizes"] = sizes or False
 
@@ -519,6 +531,17 @@ def build_fuselage(vsp, p, hits, ref=None):
     for cap_idx, pos, tag in ((0, 0, "nose"), (count + 1, n - 1, "tail")):
         shape_name = p.get("sec%d_shape" % cap_idx) or "点"
         code = shape_code(vsp, shape_name)
+        # 端截面的四象限塑形参数**必须先写**：机头就是「点」端截面，
+        # 形状那一支会 continue，写在后面就永远轮不到它——机头的圆钝弧度
+        # 恰恰主要来自端截面这几个值（2026-11-17 实测：漏写时机头仍是尖锥）。
+        _quad = p.get("sec%d_quad" % cap_idx)
+        if isinstance(_quad, dict):
+            try:
+                cap_x = vsp.GetXSec(sid, pos)
+                for name, val in _quad.items():
+                    vsp.SetParmVal(vsp.GetXSecParm(cap_x, name), float(val))
+            except Exception:          # noqa: BLE001
+                pass
         if code == vsp.XS_POINT:
             continue                       # 已是尖点，OpenVSP 原生就是这样
         try:
@@ -527,14 +550,68 @@ def build_fuselage(vsp, p, hits, ref=None):
             # ChangeXSecShape 会重建整条蒙皮，sid/n 都要重新取
             sid = vsp.GetXSecSurf(g, 0)
             n = vsp.GetNumXSec(sid)
-            _write_fuselage_section(vsp, vsp.GetXSec(sid, pos), p, cap_idx,
+            cap_xsec = vsp.GetXSec(sid, pos)
+            _write_fuselage_section(vsp, cap_xsec, p, cap_idx,
                                     shape_name, w * 0.5, h * 0.5)
+            quad = p.get("sec%d_quad" % cap_idx)
+            if isinstance(quad, dict):
+                for name, val in quad.items():
+                    try:
+                        vsp.SetParmVal(vsp.GetXSecParm(cap_xsec, name), float(val))
+                    except Exception:     # noqa: BLE001
+                        pass
             cap_hits[tag] = True
         except Exception:                  # noqa: BLE001  切不动就保持尖头
             cap_hits[tag] = False
     if cap_hits:
         vsp.Update()
         hits["cap_shape"] = all(cap_hits.values())
+
+    # ---- 端盖（2026-11-16）----
+    # 为什么补这一步：机身首尾若不是「点」，OpenVSP 默认**不给端盖**，导出的
+    # 预览网格就是一个开口管子——b737 机尾那个"空洞"就是这么来的（实测机身
+    # 784 个三角面里有 16 条开口边，正好是尾端那一圈）。
+    # 源文件本身是带盖的：b737 的 Fuselage 写着 CapUMaxOption=1（平盖）、
+    # CapUMinOption=0（机头是尖点，不需要盖），照着写就与源模型一致。
+    # 2026-11-08 那次"CapU*Option 量不出差异"的探测是拿体积做的对照，而
+    # MassProp/CompGeom 本来就会给开口面自动补盖，所以那个实验看不出端盖有没有；
+    # 这次拿网格开口边数验，才是对的口径。
+    # ---- 逐截面纵向细分（2026-11-17）----
+    # 必须放在所有 Update 之后：SectTess_U 是"导出网格时怎么离散"的参数，
+    # 不受建件顺序限制（与 Tess_U/Tess_W 不同），晚写也生效。
+    # 只在预览档位下写——分析模型（quality=None）保持内核默认，CompGeom 口径不动。
+    preset = QUALITY_PRESETS.get(quality) or {}
+    sect = sect if sect is not None else preset.get("sect")
+    if sect:
+        # 细分段数按**长度**折算：38 m 机身用满 20 段，3.7 m 的发动机吊挂只要 6 段。
+        # 不折算的话，吊挂/短舱这种小件会被塞进同样多的环（短舱一度涨到 1.5 万面，
+        # 占整机面数的三成，纯属浪费）。
+        try:
+            length_m = float(p.get("length", 0.0) or 0.0)
+        except (TypeError, ValueError):
+            length_m = 0.0
+        if sect is not None and "sect" not in (preset or {}):
+            eff = sect
+        elif length_m > 0:
+            eff = max(6, min(int(sect), int(round(float(sect) * length_m / 25.0))))
+        else:
+            eff = int(sect)
+        sid = vsp.GetXSecSurf(g, 0)
+        for i in range(vsp.GetNumXSec(sid)):
+            try:
+                vsp.SetParmVal(vsp.GetXSecParm(vsp.GetXSec(sid, i), "SectTess_U"),
+                               float(eff))
+            except Exception:       # noqa: BLE001
+                pass
+
+    for cap_idx, parm in ((0, "CapUMinOption"), (count + 1, "CapUMaxOption")):
+        shape_name = p.get("sec%d_shape" % cap_idx) or "点"
+        if shape_code(vsp, shape_name) == vsp.XS_POINT:
+            setp(vsp, g, "EndCap", parm, 0.0)     # 尖点端不需要盖
+            continue
+        setp(vsp, g, "EndCap", parm, 1.0)         # 1 = 平盖
+    # 这里**不 Update**：调用方（mesh_for / do_build）本来就会 Update 一次，
+    # 多这一次要重建整条机身蒙皮，实测 737 机身多花 0.3~0.6 s。
 
     return g
 
@@ -748,9 +825,10 @@ def _set_segment_airfoils(vsp, g, p, n_sec, touched, hits):
         hits["segment_airfoil"] = applied
 
 
-def build_wing(vsp, p, hits, ref=None):
+def build_wing(vsp, p, hits, ref=None, quality=None):
     g = vsp.AddGeom("WING")
     vsp.SetGeomName(g, "wing")
+    apply_quality(vsp, g, quality, "wing")
     # 主翼是**镜像件**（左右两片由 y=0 镜像生成），Y 位置无意义：
     # 平移 Y 只会把两半拉开、中间裂缝（用户 2026-11-14：「调整主翼 y 轴位置，
     # 会只出现一半机翼」）。模型层已经把 y_pos 从参数表里删了，这里再兜一道，
@@ -781,18 +859,20 @@ def _tail_x_le(p, ref):
     return wing_ac + arm - 0.25 * float(p.get("root_chord", 1.1))
 
 
-def build_htail(vsp, p, hits, ref=None):
+def build_htail(vsp, p, hits, ref=None, quality=None):
     g = vsp.AddGeom("WING")
     vsp.SetGeomName(g, "htail")
+    apply_quality(vsp, g, quality, "wing")
     q = dict(p)
     q["x_pos"] = _tail_x_le(p, ref)
     _wing_core(vsp, g, q, hits)
     return g
 
 
-def build_vtail(vsp, p, hits, ref=None):
+def build_vtail(vsp, p, hits, ref=None, quality=None):
     g = vsp.AddGeom("WING")
     vsp.SetGeomName(g, "vtail")
+    apply_quality(vsp, g, quality, "wing")
     # 关掉镜像（Sym_Planar_Flag=0）：垂尾只有一片。
     # 镜像平面是**世界 Y=0**，与 geom 是否旋转无关。转 90° 后翼面厚度方向正好也是 Y，
     # 于是镜像出来的那一片与自身重合 → STL 出现成对重复三角形（面积 2 倍、体积 +54.9%），
@@ -822,9 +902,10 @@ def build_vtail(vsp, p, hits, ref=None):
     return g
 
 
-def build_pod(vsp, p, hits, ref=None):
+def build_pod(vsp, p, hits, ref=None, quality=None):
     g = vsp.AddGeom("POD")
     vsp.SetGeomName(g, "pod")
+    apply_quality(vsp, g, quality, "body")
     length = float(p.get("length", 2.6))
     dia = float(p.get("max_diameter", 0.85))
     hits["length"] = setp(vsp, g, "Design", "Length", length)
@@ -838,7 +919,7 @@ def build_pod(vsp, p, hits, ref=None):
     return g
 
 
-def build_prop(vsp, p, hits, ref=None):
+def build_prop(vsp, p, hits, ref=None, quality=None):
     """螺旋桨（OpenVSP PROP）。
 
     ⚠ 本部件有一条与别的几何都不同的内核口径（2026-11-07 实测）：
@@ -856,6 +937,8 @@ def build_prop(vsp, p, hits, ref=None):
     """
     g = vsp.AddGeom("PROP")
     vsp.SetGeomName(g, "prop")
+    # Tess 只写参数、不触发 Update，可以安全地放在首次 Update 之前
+    apply_quality(vsp, g, quality, "prop")
     hits["max_diameter"] = setp(vsp, g, "Design", "Diameter",
                                 p.get("max_diameter", 1.9))
     hits["num_blade"] = setp(vsp, g, "Design", "NumBlade", p.get("num_blade", 3))
@@ -886,6 +969,59 @@ def build_prop(vsp, p, hits, ref=None):
     return g
 
 
+def build_nacelle(vsp, p, hits, ref=None, quality=None):
+    """发动机短舱：唇口 → 最大直径 → 尾喷 的回转体。
+
+    为什么是"多截面回转体"而不是 OpenVSP 的 POD：
+        POD 只有 Length + FineRatio 两个量，形状被内核锁成椭球状，做不出
+        "前缘唇口细、中段最粗、尾喷收口"这三段感。这里复用机身的多截面
+        放样器（FUSELAGE），三个截面全是「圆」，就得到一条能调参的回转体。
+
+    为什么不是源文件那种 Duct：
+        b737 里的 Duct 是 OpenVSP **脚本自定义几何**（CustomScripts/Duct.vsppart，
+        11 个 NACA 四位翼型截面沿环形脊线放样）。内核 API 建不出自定义几何
+        （`AddGeom("CUSTOM")` → Can't Find Type Name），所以只能按外形近似。
+
+    参数口径（米）：
+        length        唇口前缘 → 尾喷后缘的总长
+        max_diameter  中段最大直径
+        lip_diameter  唇口直径（默认 0.75×最大直径）
+        exit_diameter 尾喷直径（默认 0.55×最大直径）
+        sym           单侧 / 左右对称（镜像平面 Y=0，与机翼同一套口径）
+    """
+    length = float(p.get("length", 3.8) or 3.8)
+    dmax = float(p.get("max_diameter", 2.2) or 2.2)
+    # 唇口/尾喷不得大于最大直径：大于了放样会先鼓再收，出来的不是短舱
+    dlip = min(float(p.get("lip_diameter", dmax * 0.75) or dmax * 0.75), dmax)
+    dexit = min(float(p.get("exit_diameter", dmax * 0.55) or dmax * 0.55), dmax)
+    # 截面一律用「椭圆 + 宽=高」而不是「圆」：椭圆是 OpenVSP 的默认截面形状，
+    # 宽高相等时几何就是一个正圆，但**不必调 ChangeXSecShape**（每次约 175 ms）。
+    # 实测：圆截面 5 次切换 → 0.71 s；椭圆 2 次（只有首尾端盖要切）→ 0.4 s。
+    def _sec(i, dia, xloc=None):
+        d = {"sec%d_shape" % i: "椭圆",
+             "sec%d_width" % i: dia, "sec%d_height" % i: dia}
+        if xloc is not None:
+            d["sec%d_xloc" % i] = xloc
+        return d
+
+    synth = {"length": length, "max_width": dmax, "max_height": dmax,
+             "sec_count": 3,
+             "x_pos": p.get("x_pos", 3.6), "y_pos": p.get("y_pos", 3.2),
+             "z_pos": p.get("z_pos", -0.15)}
+    synth.update(_sec(0, dlip))
+    synth.update(_sec(1, dmax, 0.30))
+    synth.update(_sec(2, (dmax + dexit) / 2.0, 0.62))
+    synth.update(_sec(3, dexit * 1.04, 0.88))
+    synth.update(_sec(4, dexit))
+    g = build_fuselage(vsp, synth, hits, ref, quality=quality, sect=12)
+    vsp.SetGeomName(g, "nacelle")
+    # 布局：源文件的 Duct 就是镜像件（Sym_Planar_Flag=2），一对短舱只存一件
+    sym_on = str(p.get("sym") or "单侧") in ("左右对称", "对称", "双侧", "1", "sym")
+    hits["sym"] = setp(vsp, g, "Sym", "Sym_Planar_Flag", 2.0 if sym_on else 0.0)
+    vsp.Update()
+    return g
+
+
 BUILDERS = {
     "fuselage": build_fuselage,
     "main_wing": build_wing,
@@ -893,6 +1029,7 @@ BUILDERS = {
     "vtail": build_vtail,
     "pod": build_pod,
     "propeller": build_prop,
+    "nacelle": build_nacelle,
 }
 
 
@@ -902,24 +1039,46 @@ BUILDERS = {
 # Tess_U/Tess_W 一旦写进整机模型，CompGeom 的湿面积/体积与 MassProp 的精度
 # 也会跟着漂（实测精细档机身质量 +4.3%），而 VSPAERO 用的也是同一份面网格。
 # 所以档位只在"逐件导出预览网格"那一步生效，整机分析模型一律用 OpenVSP 原生密度。
-# "标准"= 完全不碰 Tess，预览面数与历史一致。
+#
+# **2026-11-16 用户定：取消三档，预览统一按高密度来。** 道理是"标准"太糊：
+# 它等于 OpenVSP 新建几何的原生密度（机身 U16/W17），而源 b737 文件自己用的是
+# 16/25 —— 用户一眼就看出来"没 OpenVSP 细"，尤其机头那几个大折面。
+# 所以"standard"现在就等于高密度（机身/翼面 U24×W48），draft/fine 留作
+# 验收与排障用的对照档，界面不再暴露。
+# 第三个数 sect = 机身**逐截面的纵向细分**（OpenVSP 的 SectTess_U）。
+# 这是 2026-11-17 才查出来的关键量：机身沿长度方向的分段**不受 Tess_U/Tess_W 控制**，
+# 而是每个 XSec 各自的 SectTess_U（内核默认只有 6）。6 段意味着"机头那个拱形
+# 被拉成 6 段折线"——看起来就是个尖锥，而源文件用的是 10~20 段，所以人家的机头
+# 是圆钝的拱形。实测把机身 6 个截面都设成 20：机头半宽 0.204 → 0.385 m
+# （源 0.423），折线感消失。
 QUALITY_PRESETS = {
-    "draft": (8, 12),
-    "standard": None,
-    "fine": (24, 48),
+    "draft": {"body": (12, 24), "wing": (12, 24), "prop": (10, 14), "sect": 8},
+    "standard": {"body": (24, 48), "wing": (24, 48), "prop": (12, 17), "sect": 20},
+    "fine": {"body": (32, 64), "wing": (32, 64), "prop": (16, 24), "sect": 32},
 }
 
 
-def apply_quality(vsp, g, quality):
+def apply_quality(vsp, g, quality, kind="body"):
     """按档位给某个 geom 写 Tess_U/Tess_W（**只用于预览网格**）。
 
-    必须在该 geom 首次 Update 之前调用——PROP 之外的类型虽然支持增量重建，
-    但 Tess 在 Update 前设定最稳妥。
+    ⚠ 必须在 **该 geom 的首次 Update 之前**调用。2026-11-16 实测：以前是在
+    build_* 返回后、mesh_for 里补写，那时 build_fuselage 内部已经 Update 过
+    好几次，Tess 参数被内核忽略了——机身在"标准/精细"两档下的截面环位置
+    一毫米没变（都是 0/0.192/0.418/0.676/0.964/1.280…），只是周向面数变了。
+    所以现在由各 build_* 在 AddGeom 之后立刻调用本函数。
+
+    kind 分三族：机身/短舱(body)、翼面(wing)、螺旋桨(prop)。
+    为什么要分开：螺旋桨是 12 片独立曲面，U 从 12 提到 24 会让面数翻四倍
+    （单件 3 万面 × 2 台），重建直接多花 3 秒，而桨叶本来就看不出更细。
+    所以螺旋桨固定用源文件的密度（12/17），把预算留给机身与翼面。
     """
-    tess = QUALITY_PRESETS.get(quality)
-    if not tess:
+    preset = QUALITY_PRESETS.get(quality)
+    if not preset:
+        # quality=None = 整机分析模型：**不碰 Tess**，保持 OpenVSP 原生密度。
+        # 这条分支很关键：CompGeom 的湿面积/体积与 MassProp 的质量都吃这份面网格，
+        # 加密会让机身质量漂 +4.3%（2026-11-08 实测），工程口径必须钉死。
         return False
-    u, w = tess
+    u, w = preset.get(kind) or preset["body"]
     ok = True
     for name, val in (("Tess_U", u), ("Tess_W", w)):
         ok = setp(vsp, g, "Shape", name, val) and ok
@@ -1045,6 +1204,63 @@ def bbox_of(points):
         return [0.0] * 6
     xs, ys, zs = points[0::3], points[1::3], points[2::3]
     return [min(xs), min(ys), min(zs), max(xs), max(ys), max(zs)]
+
+
+# 哪些部件"理论上必须是闭合壳体"。只有它们才做开口补面：
+# 螺旋桨是**开放曲面**（桨叶本来就是一层面），补上就成了帆板。
+CLOSED_ROLES = ("fuselage", "pod", "nacelle")
+
+
+def cap_open_loops(pts, tris):
+    """给开放边界补三角面（扇形封口）。
+
+    为什么需要兜底：端盖参数（CapUMinOption / CapUMaxOption）能解决多数情况，
+    但如果内核哪一版又不给盖，预览里就是一个"空洞"。这一层是纯网格后处理，
+    不依赖内核行为：找出只被一个三角面用到的有向边（边界），串成环，
+    用环心做扇形即可（b737 机尾是一圈 16 条边的环 → 补 16 个三角面）。
+
+    极性：边界边在壳体里是 a→b，补面必须反向，所以补出来的是 (b, a, 环心)，
+    法线朝向与壳体一致——不然封口面会黑一块。
+    """
+    if not tris:
+        return pts, tris
+    seen = {}
+    for i in range(0, len(tris), 3):
+        a, b, c = tris[i], tris[i + 1], tris[i + 2]
+        for u, v in ((a, b), (b, c), (c, a)):
+            seen[(u, v)] = seen.get((u, v), 0) + 1
+    boundary = [e for e in seen if seen.get((e[1], e[0]), 0) == 0]
+    if not boundary:
+        return pts, tris
+
+    nxt = {}
+    for a, b in boundary:
+        # 一个顶点挂了多条出边 → 非流形（两片几何共用边），这种环不碰
+        nxt[a] = b if a not in nxt else None
+    used = set()
+    added = 0
+    for a0, b0 in boundary:
+        if (a0, b0) in used or nxt.get(a0) != b0:
+            continue
+        loop, a = [], a0
+        while True:
+            loop.append(a)
+            used.add((a, nxt.get(a)))
+            a = nxt.get(a)
+            if a is None or a == a0 or len(loop) > 4096:
+                break
+        if a != a0 or len(loop) < 3 or len(loop) != len({i for i in loop}):
+            continue                      # 没闭合 / 有重复点：放弃这一环
+        cx = sum(pts[i * 3] for i in loop) / len(loop)
+        cy = sum(pts[i * 3 + 1] for i in loop) / len(loop)
+        cz = sum(pts[i * 3 + 2] for i in loop) / len(loop)
+        center = len(pts) // 3
+        pts.extend((cx, cy, cz))
+        for k, a in enumerate(loop):
+            b = loop[(k + 1) % len(loop)]
+            tris.extend((b, a, center))
+            added += 1
+    return pts, tris
 
 
 # 逐件网格缓存（2026-11-15 提速）。
@@ -1215,9 +1431,7 @@ def mesh_for(vsp, role, params, tmpdir, hits, ref=None, quality=None):
     builder = BUILDERS.get(role)
     if builder is None:
         return None
-    g = builder(vsp, params, hits, ref)
-    if quality:
-        apply_quality(vsp, g, quality)
+    g = builder(vsp, params, hits, ref, quality=quality)
     vsp.Update()
 
     stl = os.path.join(tmpdir, "%s.stl" % role)
@@ -1235,6 +1449,8 @@ def mesh_for(vsp, role, params, tmpdir, hits, ref=None, quality=None):
         os.remove(stl)
     except OSError:
         pass
+    if role in CLOSED_ROLES:
+        pts, tris = cap_open_loops(pts, tris)
     return {
         "points": [round(v, 6) for v in pts],
         "tris": tris,

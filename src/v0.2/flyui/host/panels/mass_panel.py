@@ -47,7 +47,7 @@ class _Row(QWidget):
 
         self.hint = QLabel(hint)
         self.hint.setStyleSheet(
-            f"color:{theme.TEXT_MUTE};font-size:{theme.FONT_SIZES['MICRO']}px;")
+            f"color:{theme.TEXT_MUTE};font-size:{theme.FONT_SIZES['DESC']}px;")
         self.hint.setWordWrap(False)
         lay.addWidget(self.hint)
 
@@ -55,7 +55,7 @@ class _Row(QWidget):
         self.label.setStyleSheet(
             f"color:{theme.TEXT};font-size:{theme.FONT_SIZES['BODY']}px;")
         self.hint.setStyleSheet(
-            f"color:{theme.TEXT_MUTE};font-size:{theme.FONT_SIZES['MICRO']}px;")
+            f"color:{theme.TEXT_MUTE};font-size:{theme.FONT_SIZES['DESC']}px;")
 
 
 class MassPanel(QWidget):
@@ -109,7 +109,7 @@ class MassPanel(QWidget):
         lay.addWidget(_Row("取值来源", self.lbl_source, ""))
 
         self.btn_reset = QPushButton("恢复默认")
-        self.btn_reset.setFixedHeight(24)
+        self.btn_reset.setFixedHeight(26)
         self.btn_reset.setToolTip("清除手工密度与单位面积质量，回到模板默认材料")
         self.btn_reset.clicked.connect(self._reset)
         lay.addWidget(self.btn_reset)

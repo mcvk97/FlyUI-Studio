@@ -60,7 +60,12 @@ ROLE_LABELS = {
     "main_wing": "主翼",
     "htail": "平尾",
     "vtail": "垂尾",
-    "pod": "发动机短舱",
+    # pod 是 OpenVSP 的 POD 原型（只有长度 + 长径比，外形被锁成椭球），
+    # 留给"吊舱/整流罩"这类不需要细调外形的件。
+    "pod": "吊舱",
+    # nacelle 是发动机短舱：唇口 / 最大直径 / 尾喷 三段可调的回转体。
+    # 2026-11-16 新增——模板里的 Duct（脚本自定义几何）需要它来承载。
+    "nacelle": "发动机短舱",
     "propeller": "螺旋桨",
 }
 
@@ -258,6 +263,37 @@ PARAM_SPECS = {
                   kind="choice",
                   choices=("翼吊", "机身两侧", "尾部")),
     ],
+    # 发动机短舱（2026-11-16 新增）：唇口 / 最大直径 / 尾喷 三段回转体。
+    # 与 pod 的分工：pod 只有长度 + 长径比，外形被内核锁成椭球，做不出"唇口细、
+    # 中段粗、尾喷收"的短舱感；短舱也挂得上螺旋桨（同一 x 位置）。
+    # 内核实现见 worker.build_nacelle（复用机身多截面放样器，三截面全为「圆」）。
+    "nacelle": [
+        ParamSpec("length", "短舱长度", "m", 0.5, 12.0, 3.80,
+                  "唇口前缘到尾喷后缘的总长", "总体参数",
+                  "真实涡扇短舱的长径比约 1.5~1.8；过短会显得像吊舱"),
+        ParamSpec("max_diameter", "最大直径", "m", 0.2, 5.0, 2.20,
+                  "中段最大直径（一般位于唇口之后 30% 处）", "总体参数",
+                  "决定短舱包络与离地间隙；应略大于螺旋桨直径"),
+        ParamSpec("lip_diameter", "唇口直径", "m", 0.1, 5.0, 1.65,
+                  "进气唇口的外径", "总体参数",
+                  "比螺旋桨直径略大即可；大于最大直径时内核会夹到最大直径"),
+        ParamSpec("exit_diameter", "尾喷直径", "m", 0.1, 5.0, 1.20,
+                  "尾喷口外径", "总体参数",
+                  "体现涵道比：大涵道比短舱的尾喷口明显细于最大直径"),
+        ParamSpec("sym", "布局", "", 0, 0, "单侧",
+                  "只画一片，还是以机身中心线镜像出左右两片", "总体参数",
+                  "「左右对称」= 翼吊双发的常见情形（一件管左右两个短舱）",
+                  kind="choice", choices=("单侧", "左右对称")),
+        ParamSpec("x_pos", "X 位置（纵向）", "m", 0.0, 60.0, 3.60,
+                  "唇口前缘距机头顶点的距离", "总体参数",
+                  "机长变化时按比例跟随；应与机翼前缘错开一点"),
+        ParamSpec("y_pos", "Y 位置（横向）", "m", -20.0, 20.0, 3.20,
+                  "短舱轴线距对称面的距离（负值为右侧）", "位置",
+                  "翼展变化时按比例跟随；「左右对称」时这里取正的一侧"),
+        ParamSpec("z_pos", "Z 位置（垂向）", "m", -3.0, 3.0, -0.15,
+                  "短舱轴线高度", "总体参数",
+                  "负值往下挂；过低会与地面或翼下起落架冲突"),
+    ],
     # 螺旋桨（2026-11-07 新增）。映射路径全部实测过，见 worker.build_prop：
     # 直径 → Design.Diameter（半径 = D/2）、叶片数 → Design.NumBlade、
     # 桨距角 → Design.Beta34、预锥角 → Design.Precone、首叶方位 → Design.Rotate、
@@ -386,6 +422,9 @@ def ref_point(role, params):
         return (x, 0.0, z)
     if role == "pod":
         return (x + float(p.get("length") or 0.0) / 2.0, y, z)
+    if role == "nacelle":
+        # 短舱从唇口（x_pos）往后长，基准与吊舱同一套口径
+        return (x + float(p.get("length") or 0.0) / 2.0, y, z)
     return (x, y, z)
 
 MASS_MODES = ("volume", "areal")
@@ -417,10 +456,10 @@ class LinkRule(NamedTuple):
 LINK_RULES = (
     LinkRule(("fuselage", "length"),
              (("main_wing", "x_pos"), ("htail", "x_pos"),
-              ("vtail", "x_pos"), ("pod", "x_pos")),
+              ("vtail", "x_pos"), ("pod", "x_pos"), ("nacelle", "x_pos")),
              "机长变化 → 机翼/尾翼/短舱纵向位置按比例跟随"),
     LinkRule(("main_wing", "span"),
-             (("pod", "y_pos"),),
+             (("pod", "y_pos"), ("nacelle", "y_pos")),
              "翼展变化 → 短舱展向位置按比例跟随"),
 )
 
@@ -467,7 +506,7 @@ class Component:
         """原型类型（fuselage / wing / pod / prop），由 role 派生，不单独存储。"""
         if self.role == "fuselage":
             return "fuselage"
-        if self.role == "pod":
+        if self.role in ("pod", "nacelle"):
             return "pod"
         if self.role == "propeller":
             return "prop"
