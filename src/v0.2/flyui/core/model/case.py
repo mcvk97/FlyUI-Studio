@@ -663,17 +663,18 @@ SEG_COUNT_SPEC = {
     # 机身的默认值是 3 —— OpenVSP 原生就是 3 个中间截面（加首尾两个尖头共 5 个）。
     # 默认值必须与内核原生一致，否则每次重建都会多插站位，白白多花时间、
     # 还会把机身长度算错。
-    # 机身的"截面数"不在参数分组里出现——它直接在「截面编辑」区的标题行上，
-    # 与截面列表放在一起（改数量要立刻看到截面数变化）。
+    # 机身的"截面数"不在参数分组里出现——它直接在「截面编辑」区由
+    # 「＋新增截面 / ×删除截面」控制（2026-11-22 取消了那个数字框）。
     # 上限 24（原 12）：F-16 机身中间就有 11 个站位，12 这个数眼看要被顶住；
     # 真实机型（轰炸机/运输机）机身站位常到 15~20，反解时被截断就是"少截面"。
-    # 下限仍是 3（2026-11-14 实测过放开到 1，反而更差）：
-    # F-16 座舱盖在源文件里只有 1 个中间截面，按 1 个重建时
-    # 机头点→单截面→机尾点 的三点放样会外鼓，体积差 17%；
-    # 补到 3 个中间截面反而贴着原形，差 3.97%。所以保留 3 作为下限，
-    # 「源截面数 < 3」的情况在反解里记 notes 说明。
-    "fuselage": ParamSpec("sec_count", "截面数", "", 3, 24, 3,
-                           "沿机身长度排列几个控制截面（不含首尾两个尖头点）",
+    # 下限 0（2026-11-22 用户要求，与 OpenVSP 一致）：删到 0 时只剩机头点与
+    # 机尾点两个截面，仍能放样（外形退化成直筒），OpenVSP 也允许。
+    # 之前写 3 的顾虑是保真度——F-16 座舱盖源文件只有 1 个中间截面，
+    # 按 1 个重建时三点放样会外鼓（体积差 17%），所以旧反解会自动补到 3。
+    # 那是**反解策略**，不该变成界面上的硬下限；用户自己删截面是明确意图，
+    # 现在放开。反解侧仍在 vsp3_map 里保留"<3 按 3 补齐并记 notes"的做法。
+    "fuselage": ParamSpec("sec_count", "截面数", "", 0, 24, 3,
+                           "沿机身长度排列几个控制截面（不含首尾两个端点）",
                            "截面编辑",
                            "改数量后每个截面可单独给宽高与形状；位置按等分排布，可拖动调整"),
 }
@@ -1663,8 +1664,11 @@ class Case:
                 detail={"id": cid}, fix="只有机身与翼面支持分段编辑")
         n = self.section_count_of(comp)
         if n >= count_spec.hi:
+            msg = (f"{comp.name}最多 {count_spec.hi} 个中间截面"
+                   if comp.role == "fuselage"
+                   else f"{comp.name}最多分 {count_spec.hi} 段")
             raise CommandError(
-                f"{comp.name}最多分 {count_spec.hi} 段", code="E_PARAM_RANGE",
+                msg, code="E_PARAM_RANGE",
                 detail={"id": cid, "max": count_spec.hi},
                 fix="先合并或减少段数再试")
         pos = n if after is None else max(0, min(int(after), n))
@@ -1696,7 +1700,9 @@ class Case:
     def remove_section(self, cid, index):
         """删除第 index 段（1 起）。后面所有段的参数整体前移。
 
-        至少保留 1 段：删光了就没有可编辑的对象了。
+        至少保留 `count_spec.lo` 段：翼面是 1 段（根 + 梢），机身是 0 段
+        （只剩机头点与机尾点两个截面，与 OpenVSP 允许的最小规模一致，
+        2026-11-22 用户要求）。删光了就没有可编辑的对象了。
         """
         comp = self.get(cid)
         count_spec = SEG_COUNT_SPEC.get(comp.role)
@@ -1705,10 +1711,13 @@ class Case:
                 f"部件“{comp.name}”不支持分段", code="E_PARAM_UNKNOWN",
                 detail={"id": cid}, fix="只有机身与翼面支持分段编辑")
         n = self.section_count_of(comp)
-        if n <= 1:
+        if n <= count_spec.lo:
+            msg = (f"{comp.name}只剩机头与机尾两个截面，没有中间截面可删了"
+                   if comp.role == "fuselage"
+                   else f"{comp.name}至少保留 {count_spec.lo} 段")
             raise CommandError(
-                f"{comp.name}至少保留 1 段", code="E_PARAM_RANGE",
-                detail={"id": cid, "min": 1}, fix="无法再删")
+                msg, code="E_PARAM_RANGE",
+                detail={"id": cid, "min": count_spec.lo}, fix="无法再删")
         idx = max(1, min(int(index), n))
         # 前移：把 idx+1..n 段的键挪到前一位
         for i in range(idx, n):

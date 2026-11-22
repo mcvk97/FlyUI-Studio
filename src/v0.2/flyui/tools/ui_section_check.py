@@ -62,7 +62,7 @@ def main():
     pump(app, 1.6)
     # 2026-11-16：启动默认落在「模型库」页（用户要求），参数页不再是默认页。
     # 截面编辑区只在参数页可见，所以这里显式切过去——不切的话下面
-    # "截面编辑区可见/fld_count 可见"两条会假失败。
+    # "截面编辑区可见"这类检查会假失败。
     win._set_function("params")
     pump(app, 0.4)
 
@@ -105,9 +105,12 @@ def main():
     check("截面编辑区可见", sec.isVisible())
     check("有标签页按钮", len(sec._tabs) >= 3, f"tabs={len(sec._tabs)}")
     # 2026-11-07：截面数搬到标题行的数字框里（原来是"3 个截面"这样的文字标签）
-    n_val = sec.fld_count.value()
-    check("截面数在标题行可读可改", n_val == 3 and sec.fld_count.isVisible(),
-          f"截面数={n_val}")
+    # 2026-11-22：那个数字框取消了 —— 数量只由「＋新增截面 / ×删除截面」控制
+    check("截面数量不再有独立数字框", not hasattr(sec, "fld_count"))
+    check("有新增/删除截面按钮",
+          hasattr(sec, "btn_add") and hasattr(sec, "btn_del"))
+    check("机身默认仍是 3 个中间截面", sec._count(sec._comp) == 3,
+          f"截面数={sec._count(sec._comp)}")
 
     # ---------- 3) 切页换的是当前站位的参数 ----------
     print("\n[3] 切页切换当前截面")
@@ -218,7 +221,7 @@ def main():
           "model.sectionSettings" in calls and "model.copySection" not in calls,
           f"calls={calls}")
     check("复制后模型参数一个没变", before_copy == dict(win.engine.case.get(cid).params),
-          "有参数被改动")
+          "%d 个参数原样" % len(before_copy))
     check("复制后剪贴板有内容、粘贴按钮可用",
           bool(clip) and params._sec_editor.btn_paste.isEnabled(),
           f"clip={'有' if clip else '无'}")
@@ -229,6 +232,27 @@ def main():
     pump(app, 0.6)
     check("粘贴走 model.applySection（只作用于当前截面）",
           "model.applySection" in calls, f"calls={calls}")
+
+    # 机身下限 = 0 个中间截面（2026-11-22 用户要求，与 OpenVSP 一致）。
+    # 数字框取消后，这是唯一能改数量的入口，所以必须真的能从 3 删到 0。
+    n0 = win.engine.case.section_count_of(win.engine.case.get(cid))
+    for _ in range(n0):
+        params.sectionCommand.emit("remove", cid, {"index": 1})
+        pump(app, 0.45)
+    n1 = win.engine.case.section_count_of(win.engine.case.get(cid))
+    check("机身可一路删到 0 个中间截面（只剩机头/机尾）", n1 == 0, f"{n0} -> {n1}")
+    pump(app, 0.8)                 # 最后一次删除后的面板刷新/重建事件
+    # 每次改结构面板都会重建 SectionEditor，必须重新取引用（拿旧对象验会恒为旧页签数）
+    ed_now = params._sec_editor
+    check("剩 0 个中间截面时页签只剩 2 个",
+          ed_now is not None and len(ed_now._tabs) == 2,
+          f"tabs={len(ed_now._tabs) if ed_now else '-'}")
+    # 再补回 3 个，后面的用例仍按"默认机身"跑
+    for _ in range(3):
+        params.sectionCommand.emit("insert", cid, {"after": 0})
+        pump(app, 0.45)
+    n2 = win.engine.case.section_count_of(win.engine.case.get(cid))
+    check("删空后可再加回截面（0 -> 3）", n2 == 3, f"{n1} -> {n2}")
 
     win.bridge.call = orig_call
 

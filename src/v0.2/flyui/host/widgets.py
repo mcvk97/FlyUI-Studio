@@ -161,7 +161,9 @@ class NumericField(QWidget):
 
         self.edit = QLineEdit()
         self.edit.setObjectName("numEdit")
-        self.edit.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        # 水平居中（2026-11-22 用户要求）：左右各一枚箭头，数字靠右会贴着 ▶
+        # 显得挤，居中后「◀ 12.19 ▶」在视觉上是平衡的一整块。
+        self.edit.setAlignment(Qt.AlignHCenter | Qt.AlignVCenter)
         self.edit.setFrame(False)
         self.edit.setMinimumWidth(28)
         self.edit.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)

@@ -186,12 +186,15 @@ def main():
     menu = QMenu(win)
     win._populate_add_menu(menu)
     acts = menu.actions()
-    role_acts, note = acts[:-1], acts[-1]
-    texts = [a.text() for a in role_acts]
-    check("添加菜单里同类部件全部可点", all(a.isEnabled() for a in role_acts),
-          f"{len(role_acts)} 项")
+    # 2026-11-22 用户要求菜单「只写名称」：不再有"已用 N 个"、
+    # 说明列，也没有底部那句"数量不限…"的注解，所以整份菜单项都是角色项。
+    texts = [a.text() for a in acts]
+    check("添加菜单里同类部件全部可点", all(a.isEnabled() for a in acts),
+          f"{len(acts)} 项")
     check("菜单不再显示「已达上限」/分母", not any("上限" in t for t in texts), texts[0][:20])
-    check("菜单写明数量不限", "不限" in note.text(), note.text())
+    check("菜单项只有名称（无已用数量/说明注解）",
+          all("已用" not in t and "\t" not in t and "不限" not in t for t in texts),
+          "、".join(texts))
 
     # ---------- 9) 主题跟随 ----------
     print("\n[9] 主题切换")

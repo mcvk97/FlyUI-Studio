@@ -393,9 +393,11 @@ class MainWindow(QMainWindow):
     def _populate_add_menu(self, menu):
         """往菜单里填「添加某类部件」。
 
-        数据全部来自 model.modules 命令（含当前数量），界面不自带业务规则。
-        **数量不设上限**（2026-11-07 取消构型边界）：菜单里只提示"已用 N 个"，
-        永远可点——置灰与"N/上限"分母都去掉了。
+        **只写名称**（2026-11-22 用户要求）：原来每项后面挂着"· 已用 N 个"
+        再加一列说明，菜单被撑得又宽又乱，扫一眼反而找不到要加的那一项。
+        说明仍留在 tooltip 与状态栏里（鼠标停留即可看到），菜单本身只做
+        "挑一个名字"这一件事，也不再追加底部那句"数量不限…"的注解。
+        数量不设上限：菜单项永远可点。
         """
         menu.clear()
         res = self.engine.call("model.modules")
@@ -403,21 +405,12 @@ class MainWindow(QMainWindow):
             return
         for r in res["result"]["roles"]:
             role, label = r["role"], r["label"]
-            used = r["count"]
             hint = ADD_HINTS.get(role, "")
             act = QAction(label, menu)
             act.setToolTip(hint)
             act.setStatusTip(hint)
-            # 用 \t 分两列：左边名称，右边说明右对齐。比空格凑对齐可靠。
-            if used:
-                act.setText(f"{label}  ·  已用 {used} 个\t{hint}")
-            else:
-                act.setText(f"{label}\t{hint}")
             act.triggered.connect(lambda _=False, rl=role: self._add_component(rl))
             menu.addAction(act)
-        menu.addSeparator()
-        note = menu.addAction("数量不限：同类部件可添加、复制任意多个")
-        note.setEnabled(False)
 
     def _build_toolbar(self):
         tb = QToolBar("主工具栏")

@@ -138,7 +138,11 @@ class PartPreviewBand(QWidget):
         bl.addWidget(self.empty)
         if self.viewport is not None:
             bl.addWidget(self.viewport)
-            self.empty.setVisible(False)
+            # **启动时先藏起来**（2026-11-22 用户反馈"启动后部件预览是黑色的"）：
+            # 空算例里没有任何部件被选中，这个 VTK 视口从未 Initialize，
+            # Windows 下就是一块纯黑的裸窗口，看起来像渲染坏了。
+            # 交给空状态文字，等 show_part(ctx) 时再显示并建渲染上下文。
+            self.viewport.setVisible(False)
         outer.addWidget(self.body, 1)
 
         self._build_view_items()

@@ -133,9 +133,54 @@ def on_theme_changed(cb):
         _listeners.append(cb)
 
 
+_ARROW_CACHE = {}
+
+
+def _arrow_png(kind, color):
+    """把下拉三角渲染成 PNG，返回 QSS 能用的路径。
+
+    为什么必须落文件：QSS 的 `image:` 只认 `url(...)`，塞不进 QPixmap。
+    之前 `QComboBox::drop-down` 只写了 border/width 却没给 down-arrow，
+    Qt 就认定"这个子控件我自己画"，结果一枚箭头都不画——所有下拉框
+    看起来就是个普通输入框（2026-11-22 用户反馈"下拉菜单没有向下箭头"）。
+
+    文件按「种类 + 颜色」命名：切主题时颜色变、自然换一张，不互相覆盖。
+    没有 QApplication 时（纯逻辑测试）返回空串，调用方会跳过这条 QSS，
+    不能因为画不出图标把整个主题装配拖崩。
+    """
+    key = (kind, color)
+    if key in _ARROW_CACHE:
+        return _ARROW_CACHE[key]
+    path = ""
+    try:
+        import os
+        import tempfile
+        from host import icons
+        d = os.path.join(tempfile.gettempdir(), "flyui_qss")
+        os.makedirs(d, exist_ok=True)
+        p = os.path.join(d, "chevron_%s_%s.png" % (kind, color.strip("#")))
+        if not os.path.exists(p):
+            icons.render(kind, color, 12, ratio=2).save(p, "PNG")
+        path = p.replace("\\", "/")
+    except Exception:            # noqa: BLE001  图标缺失不该阻断主题
+        path = ""
+    _ARROW_CACHE[key] = path
+    return path
+
+
 def build_qss(t=None):
     c = t or _THEMES[_current]
     f = FONT_SIZES
+    # 下拉三角（QComboBox / 菜单子项 / 「添加部件」按钮）
+    _down = _arrow_png("chevron_down", c["TEXT_DIM"])
+    _right = _arrow_png("chevron_right", c["TEXT_DIM"])
+    _down_css = f"image: url({_down}); width: 10px; height: 10px;" if _down else ""
+    _right_css = f"image: url({_right}); width: 10px; height: 10px;" if _right else ""
+    _rule_down = (f"QComboBox::down-arrow {{ {_down_css} }}"
+                  if _down_css else "")
+    _menu_img = f"url({_down})" if _down else "none"
+    _rule_right = (f"QMenu::right-arrow {{ {_right_css} }}"
+                   if _right_css else "")
     return f"""
 * {{ font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "PingFang SC", sans-serif;
     font-size: {f['BODY']}px; }}
@@ -181,8 +226,8 @@ QToolButton#addPart {{
     padding: 7px 10px; text-align: left; font-weight: 600; font-size: {f['BODY']}px; }}
 QToolButton#addPart:hover {{ background: {c['BG_HOVER']}; border-color: {c['ACCENT']}; }}
 QToolButton#addPart:pressed {{ background: {c['ACCENT']}; color: {c['TEXT_ON_ACCENT']}; }}
-QToolButton#addPart::menu-indicator {{ image: none; subcontrol-position: right center;
-    right: 8px; }}
+QToolButton#addPart::menu-indicator {{ image: {_menu_img}; subcontrol-position: right center;
+    right: 8px; width: 10px; height: 10px; }}
 /* 主题切换：两个互斥的分段按钮 */
 QPushButton#themeSeg {{ background: {c['BG2']}; border: 1px solid {c['LINE']};
     border-radius: 5px; padding: 4px 10px; color: {c['TEXT_DIM']}; }}
@@ -211,7 +256,11 @@ QLineEdit, QDoubleSpinBox, QSpinBox, QComboBox {{
     padding: 4px 6px; color: {c['TEXT']}; min-height: 20px; }}
 QLineEdit:focus, QDoubleSpinBox:focus, QSpinBox:focus, QComboBox:focus {{ border-color: {c['ACCENT']}; }}
 QLineEdit[invalid="true"], QDoubleSpinBox[invalid="true"] {{ border-color: {c['ERR']}; background: {c['INVALID_BG']}; }}
-QComboBox::drop-down {{ border: none; width: 16px; }}
+/* 下拉框：右侧保留一条 18 px 的箭头区，箭头图片按主题色生成
+   （QComboBox 覆盖了 ::drop-down 就必须显式给 ::down-arrow，否则空白） */
+QComboBox::drop-down {{ border: none; width: 18px; }}
+{_rule_down}
+{_rule_right}
 QComboBox QAbstractItemView {{ background: {c['BG1']}; color: {c['TEXT']};
     border: 1px solid {c['LINE']}; selection-background-color: {c['ACCENT_SOFT']};
     selection-color: {c['TEXT']}; }}

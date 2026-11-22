@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (QHBoxLayout, QLabel, QSizePolicy, QToolButton,
 
 from core.model.case import (FUSELAGE_COMMON_FIELDS, FUSELAGE_SECTION_SHAPES,
                              SEG_COUNT_SPEC, WING_SECTION_AIRFOILS,
-                             WING_SECTION_FIELDS, shape_fields)
+                             WING_SECTION_FIELDS, section_count, shape_fields)
 from host import theme
 from host.widgets import (ElidedLabel, FlowLayout, NoWheelComboBox,
                           NumericField)
@@ -65,31 +65,13 @@ class SectionEditor(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(6)
 
-        # --- 标题行：名称 + 截面数 ---
-        head = QHBoxLayout()
-        head.setContentsMargins(0, 0, 0, 0)
-        head.setSpacing(6)
+        # --- 标题 ---
+        # 2026-11-22 用户要求取消「中间截面 [N] 个」这个参数框：截面数是
+        # 「＋新增截面 / ×删除截面」的自然结果（翼面一直是这么做的），
+        # 再摆一个数字框既重复、又会让人以为它能单独设定数量，
+        # 还会和按钮的下限打架。共几个截面写在下面 meta 行里。
         self.title = QLabel("截面编辑")
-        head.addWidget(self.title)
-        head.addStretch(1)
-        # 数量口径对机身/翼面是同一件事：**不含两端**的中间截面数。
-        # 机身两端是机头/机尾的两个尖点，翼面两端是根部/梢部截面，
-        # 所以这里不再写"n 段 / n+1 个截面"那种换算，直接给数字。
-        self.count = QLabel("中间截面")
-        head.addWidget(self.count)
-        self.fld_count = NumericField(3, 24, 3, decimals=0, step=1.0, is_int=True)
-        self.fld_count.setFixedWidth(46)
-        self.fld_count.setToolTip(
-            "两端之间再插几个截面。\n"
-            "机身：两端是机头/机尾（默认 3 个中间截面 = OpenVSP 原生），"
-            "页签按「截面 0 = 机头 … 截面 N+1 = 机尾」连续编号。\n"
-            "翼面：两端是根部/梢部截面，中间每加一个就把机翼多分一段，"
-            "每段可单独设展长、后掠、上反、扭转、安装角与翼型。")
-        self.fld_count.valueChanged.connect(self._on_count)
-        head.addWidget(self.fld_count)
-        self.lbl_count = QLabel("个")
-        head.addWidget(self.lbl_count)
-        lay.addLayout(head)
+        lay.addWidget(self.title)
 
         # --- 标签页：0 1 2 …（按宽度自动换行，见 FlowLayout 说明） ---
         self.tabs_row = FlowLayout(hspacing=4, vspacing=4)
@@ -201,10 +183,6 @@ class SectionEditor(QWidget):
     def apply_theme(self):
         self.title.setStyleSheet(
             f"font-weight:600;font-size:{theme.FONT_SIZES['HEAD']}px;")
-        self.count.setStyleSheet(
-            f"color:{theme.TEXT_DIM};font-size:{theme.FONT_SIZES['DESC']}px;")
-        self.lbl_count.setStyleSheet(
-            f"color:{theme.TEXT_DIM};font-size:{theme.FONT_SIZES['DESC']}px;")
         self.meta.setStyleSheet(
             f"color:{theme.TEXT_DIM};font-size:{theme.FONT_SIZES['DESC']}px;")
         # 这行是"0 = 机头端 / 5 = 机尾端"的解释，属于要读懂的说明，不是角标
@@ -260,11 +238,16 @@ class SectionEditor(QWidget):
         self._reload()
 
     def _count(self, comp):
-        params = comp.get("params") or {}
-        try:
-            return max(1, int(params.get("sec_count", 1)))
-        except (TypeError, ValueError):
+        """当前部件有几个中间截面（机身）/ 几段（翼面）。
+
+        口径直接取内核的 `section_count`（含上下限夹取），不在界面里另写一套。
+        这里原来是 `max(1, ...)`：机身下限放开到 0 之后，面板仍把 0 当成 1，
+        删空后页签还显示 3 个、和算例对不上（2026-11-22 实测）。
+        """
+        role = (comp or {}).get("role")
+        if role not in SEG_COUNT_SPEC:
             return 1
+        return section_count(role, comp.get("params") or {})
 
     def _rebuild_tabs(self, n):
         """页签：机身按「截面 0 = 机头 … 截面 n+1 = 机尾」连续编号；翼面按段号。
@@ -358,22 +341,8 @@ class SectionEditor(QWidget):
         for i, b in enumerate(self._tabs):
             b.setChecked(getattr(self, "_tab_index", [])[i] == self._index)
 
-        # 标题：中间截面数（可直接改）
-        # 翼面内部 sec_count 是"段数"，而中间截面数 = 段数 − 1
-        # （两端是根部/梢部截面，1 段就是只有根和梢、中间 0 个截面）。
-        # 翼面**不要"段数/中间截面数"这个数字**（2026-11-08 用户要求）：
-        # 截面由「＋新增截面 / ×删除截面」直接控制，数量是它们的自然结果，
-        # 多一个数字框只会让人以为"段数"是独立概念（用户原话：
-        # "机翼只有一段啊，哪来的多段，没有段数这个变量"）。
-        show_count = not is_wing
-        for w in (self.count, self.lbl_count, self.fld_count):
-            w.setVisible(show_count)
-        spec = SEG_COUNT_SPEC.get(role)
-        self.fld_count.blockSignals(True)
-        if spec is not None:
-            self.fld_count.setRange(spec.lo, spec.hi)
-        self.fld_count.setValue(n, silent=True)
-        self.fld_count.blockSignals(False)
+        # 标题行已不再挂数量框（2026-11-22）：截面数归「＋新增 / ×删除」管。
+        # 翼面与机身口径一致，不再有"这个数字只对机身显示"的分支。
 
         if role == "fuselage":
             # 编号口径（2026-11-14 用户要求）：「机头」改叫「截面 0」，机尾是「截面 n+1」，
@@ -391,6 +360,23 @@ class SectionEditor(QWidget):
             else:
                 self.meta.setText("第 %d 段 / 共 %d 段 · 截面 %d → %d"
                                   % (self._index, n, self._index, self._index + 1))
+
+        # 增删按钮跟着数量变灰：删到下限时不必点了才知道"没得删"。
+        # 机身下限是 0（只剩机头/机尾），翼面是 1 段（根+梢）。
+        spec = SEG_COUNT_SPEC.get(role)
+        if spec is not None:
+            at_lo = n <= spec.lo
+            at_hi = n >= spec.hi
+            self.btn_del.setEnabled(not at_lo)
+            self.btn_add.setEnabled(not at_hi)
+            self.btn_del.setToolTip(
+                ("只剩机头与机尾两个截面，没有中间截面可删了"
+                 if role == "fuselage" else "至少要留 1 段，不能再删")
+                if at_lo else "删除本截面")
+            self.btn_add.setToolTip(
+                ("已达上限 %d 个截面" % spec.hi) if at_hi else
+                "在当前段之后插入一个截面：机翼会因此多分成一段"
+                "（每段可单独设参数）")
 
         # 形状下拉（翼面是翼型）
         choices = self._type_choices(role)
@@ -529,12 +515,6 @@ class SectionEditor(QWidget):
 
     # ---------- 编辑 ----------
 
-    def _on_count(self, v):
-        if self._updating or not self._comp:
-            return
-        # 只有机身有数量框（翼面靠 ＋/× 按钮增删截面）
-        self._on_edit("sec_count", int(v))
-
     def _on_edit(self, key, value):
         if self._updating or not self._comp:
             return
@@ -578,9 +558,6 @@ class SectionEditor(QWidget):
             return
         self._updating = True
         try:
-            # 翼面已经没有数量框了，只在机身时回填
-            if comp.get("role") == "fuselage":
-                self.fld_count.setValue(n, silent=True)
             for key, ed in self._editors.items():
                 v = params.get(key)
                 if v is None:
