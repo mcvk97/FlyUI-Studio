@@ -384,6 +384,17 @@ def main():
     n_after = len(win.call_state()["components"])
     check("清空模型删掉全部部件（算例保留）", n_after == 0,
           f"{n_before} -> {n_after}，算例名仍为「{win.engine.case.name}」")
+    # 2026-11-22 用户反馈"清空后预览还有残留"：空模型没有 mesh_path，
+    # load_obj 那条路不走，视口与预览带必须显式清空。
+    check("清空后部件预览回到空状态", win.preview_band.current_ctx() is None,
+          f"ctx={win.preview_band.current_ctx()}")
+    check("清空后视口准备重新适配视角", win._view_primed is False,
+          f"_view_primed={win._view_primed}")
+    if getattr(win.viewport, "_enabled", False):
+        # 3D 关掉时 _actors 恒为空，这条会变成假绿，所以只在开 3D 时判
+        check("清空后主视口没有残留几何",
+              not (getattr(win.viewport, "_actors", None) or {}),
+              f"actors={len(getattr(win.viewport, '_actors', {}) or {})}")
     win._undo()
     pump(app, 1.6)
     check("清空模型可撤销（Ctrl+Z 回得来）",

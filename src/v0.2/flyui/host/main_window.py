@@ -1261,6 +1261,9 @@ class MainWindow(QMainWindow):
         r = self._call("model.clear")
         if r is None:
             return
+        # 先立刻清视口/预览带：重建是异步的，等它回来之前那一两秒里
+        # 用户还会看到旧飞机停在视口里（2026-11-22 反馈的"残留"就是它）
+        self._clear_viewport_scene()
         self._refresh_all()
         self._refresh_edit_actions()
         self._status(f"已清空模型（删除 {r.get('removed', len(comps))} 个部件），"
@@ -2494,6 +2497,28 @@ class MainWindow(QMainWindow):
                 "group": f"comp_{idx}" if idx is not None else None,
                 "stats": stats}
 
+    def _clear_viewport_scene(self):
+        """把视口与预览带清成空场景（部件全没了的时候用）。
+
+        为什么需要单独一个方法：空算例时内核直接返回、**没有 mesh_path**，
+        `_on_event` 里那条 `load_obj` 分支根本不会执行，视口就留着上一架飞机
+        ——用户看到的是"点了清空模型，预览里还是老模型"（2026-11-22 反馈）。
+        另外树是在 blockSignals 状态下清空的，`_on_tree_select(None)` 不会自己
+        触发，所以预览带也得在这里手动切回空状态。
+        """
+        self.viewport.clear()
+        self.viewport.set_part_highlight(None)
+        self.viewport.set_issue_parts({})
+        self.viewport.clear_section()
+        self._view_primed = False       # 下次出图要重新适配视角
+        self._issues_by_cid = {}
+        self.preview_band.show_part(None)
+        # 独立预览窗看的是已经不存在的部件，留着只会显示旧几何
+        for w in list(getattr(self, "_previews", {}).values()):
+            w.close()
+        if getattr(self, "_previews", None):
+            self._previews.clear()
+
     def _reload_previews(self):
         """几何重建后同步刷新：预览带 + 开着的独立预览窗口。"""
         self._sync_preview_band()
@@ -2608,6 +2633,10 @@ class MainWindow(QMainWindow):
                 self.viewport.set_issue_parts(sev_by_name)
                 for w in (res.get("warnings") or []):
                     self.data.append_log("warn", w)
+                if not res.get("components"):
+                    # 空模型：没有 mesh_path，下面的 load_obj 分支不会走，
+                    # 视口会留着上一次的几何 —— 这里显式清干净
+                    self._clear_viewport_scene()
                 if res.get("mesh_path"):
                     groups = [{"group": f"comp_{i}", "name": c["name"], "role": c["role"]}
                               for i, c in enumerate(res.get("components", []))]
