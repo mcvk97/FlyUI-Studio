@@ -412,10 +412,17 @@ class SectionEditor(QWidget):
         self._clear_lay(self.adv_lay)
         self._editors = {}
         basic, advanced = self._field_list(role, shape)
+        # 端截面的 X 位置是派生量（不存进 params），这里补一个只读展示值，
+        # 让「所有截面都有 x/y/z」在界面上成立
+        view_params = params
+        if role == "fuselage" and (self._index == 0 or self._index > n):
+            view_params = dict(params)
+            view_params["sec%d_xloc" % self._index] = (
+                0.0 if self._index == 0 else 1.0)
         for item in basic:
-            self._add_field(self.fields_lay, *item, params=params)
+            self._add_field(self.fields_lay, *item, params=view_params)
         for item in advanced:
-            self._add_field(self.adv_lay, *item, params=params)
+            self._add_field(self.adv_lay, *item, params=view_params)
         self.adv_head.setVisible(bool(advanced))
         if not advanced:
             self.adv_box.setVisible(False)
@@ -433,11 +440,18 @@ class SectionEditor(QWidget):
                 basic.append((f, cn, unit, lo, hi, desc))
             return basic, []
         basic, advanced = [], []
-        # 机头/机尾只有"形状 + 该形状的尺寸"，没有站位占比/偏心/聚类
-        # （那些是中间截面之间的事）
+        # 机头/机尾：X 只读展示，Y/Z 可调（2026-11-22 用户要求"所有截面都要有 x、y、z"）。
+        # X 给不了可编辑——OpenVSP 里端截面的 XLocPercent 是派生量（机头恒 0、
+        # 机尾恒 100%，写了会被直接抹回，实测），硬做成可编辑只会让用户以为坏了。
         n = self._count(self._comp) if self._comp else 1
         is_cap = self._index == 0 or self._index > n
-        if not is_cap:
+        if is_cap:
+            basic.append(("xloc", "X 轴位置（占机身长）", "", 0.0, 1.0,
+                          "机头端固定 0、机尾端固定 1：端截面的 X 由机身首尾决定"))
+            for f, cn, unit, lo, hi, desc in FUSELAGE_COMMON_FIELDS:
+                if f in ("yoff", "zoff"):
+                    basic.append((f, cn, unit, lo, hi, desc))
+        else:
             for f, cn, unit, lo, hi, desc in FUSELAGE_COMMON_FIELDS:
                 item = (f, cn, unit, lo, hi, desc)
                 (advanced if f in FUSELAGE_ADVANCED else basic).append(item)
@@ -452,6 +466,10 @@ class SectionEditor(QWidget):
         if val is None:
             # 缺值说明该形状还没切过来（或老算例没这个键），不画空行
             return
+        # 端截面的 X 是派生量：只展示、不可改（2026-11-22）
+        readonly = bool(
+            f == "xloc" and self._comp and self._comp.get("role") == "fuselage"
+            and (self._index == 0 or self._index > self._count(self._comp)))
         row = _FieldRow(cn, desc, unit)
         is_int = f in _INT_FIELDS
         # 截面字段**不用滑块**（2026-11-08 用户要求）：一个截面动辄七八个字段，
@@ -461,9 +479,17 @@ class SectionEditor(QWidget):
                           decimals=0 if is_int else (2 if hi - lo < 5 else 1),
                           step=1.0 if is_int else (0.05 if hi - lo < 5 else 0.1),
                           unit=unit, is_int=is_int)
-        ed.setToolTip("%s\n范围：%s ~ %s%s" % (desc, lo, hi,
-                                             (" " + unit) if unit else ""))
-        ed.valueChanged.connect(lambda v, k=full: self._on_edit(k, v))
+        if readonly:
+            # 不给信号：端截面的 X 写不进 OpenVSP，连上只会产生"改了又弹回去"
+            ed.setEnabled(False)
+            ed.setToolTip(
+                "机头端固定 0、机尾端固定 1。\n"
+                "OpenVSP 里端截面的 X 由机身首尾决定，不能单独移动。\n"
+                "要改机身长度请用「机身长度」；要整体前后移动请用「X 位置」。")
+        else:
+            ed.setToolTip("%s\n范围：%s ~ %s%s" % (desc, lo, hi,
+                                                 (" " + unit) if unit else ""))
+            ed.valueChanged.connect(lambda v, k=full: self._on_edit(k, v))
         row.set_control(ed)
         lay.addWidget(row)
         self._editors[full] = ed

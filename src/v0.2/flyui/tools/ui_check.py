@@ -29,6 +29,7 @@ if not REAL:
 
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt   # noqa: E402
 from PySide6.QtGui import QColor, QFocusEvent, QWheelEvent                 # noqa: E402
+from PySide6.QtWidgets import QToolBar                                     # noqa: E402
 
 from core.model.case import is_section_group
 from host.main_window import MainWindow             # noqa: E402
@@ -274,13 +275,14 @@ def main():
     pump(app, 0.2)
     back = win.viewport.display_mode() == "surface"
     # 2026-11-16 用户定：取消"草稿/标准/精细"三档，预览固定高精度。
-    # 这里改成验"档位下拉已撤掉、且密度文案在"，避免留着一条永远绿的旧断言。
+    # 2026-11-22 用户又要求把左下角那行"网格密度 高精度"整个删掉——
+    # 档位下拉与文案标签现在都应该不存在，这里验"都撤干净了"。
     quality_gone = not hasattr(win, "cmb_quality")
     quality_label = getattr(win, "lbl_quality", None)
-    quality_text = quality_label.text() if quality_label is not None else ""
-    check("部件树下方显示区：实体/线框切换（含预览带）+ 预览密度固定高精度",
-          wire and band_wire and back and quality_gone and "高精度" in quality_text,
-          f"线框={wire} 预览带跟随={band_wire} 切回={back} 档位已撤={quality_gone} 文案={quality_text}")
+    check("部件树下方显示区：实体/线框切换（含预览带），网格密度行已删除",
+          wire and band_wire and back and quality_gone and quality_label is None,
+          f"线框={wire} 预览带跟随={band_wire} 切回={back} "
+          f"档位已撤={quality_gone} 密度行已删={quality_label is None}")
 
     shot(win, "m2_04_参数面板.png")
 
@@ -359,6 +361,34 @@ def main():
     back_ok = theme.is_dark() and theme.BG0 == "#0e1218" and "0e1218" in app.styleSheet()
     check("深浅主题即时切换（QSS 与令牌同步）", light_ok and back_ok,
           f"切浅色 {light_ok}，切回深色 {back_ok}")
+
+    # ---------- 16 工具栏前半段 + 清空模型 ----------
+    # 2026-11-22 用户定：新建算例 / 打开算例（不带省略号）、保存、另存为、
+    # 导出、清空模型；之后才是重建、撤销重做、视图这些。
+    tb = win.findChild(QToolBar)
+    labels = []
+    for a in (tb.actions() if tb is not None else []):
+        w = tb.widgetForAction(a)
+        if w is not None and hasattr(w, "text") and w.text():
+            labels.append(w.text())
+    head = labels[:6]
+    check("工具栏前半段依次为 新建算例/打开算例/保存/另存为/导出/清空模型",
+          head == ["新建算例", "打开算例", "保存", "另存为", "导出", "清空模型"],
+          f"{labels}")
+    check("工具栏文件类按钮不带省略号",
+          all("…" not in x for x in head), f"{head}")
+
+    n_before = len(win.call_state()["components"])
+    win._clear_model(confirm=False)
+    pump(app, 1.6)
+    n_after = len(win.call_state()["components"])
+    check("清空模型删掉全部部件（算例保留）", n_after == 0,
+          f"{n_before} -> {n_after}，算例名仍为「{win.engine.case.name}」")
+    win._undo()
+    pump(app, 1.6)
+    check("清空模型可撤销（Ctrl+Z 回得来）",
+          len(win.call_state()["components"]) == n_before,
+          f"撤销后 {len(win.call_state()['components'])} 个部件")
 
     ok = all(r[1] for r in results)
     print(f"\n结论：{sum(1 for r in results if r[1])}/{len(results)} 通过 → "

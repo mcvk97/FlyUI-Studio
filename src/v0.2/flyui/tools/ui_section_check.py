@@ -165,6 +165,26 @@ def main():
           "点" in shapes and (not cap_has_size) and got_size,
           f"形状选项含点={'点' in shapes} 切前有尺寸={cap_has_size} 切后有尺寸={got_size}")
 
+    # 2026-11-22 用户要求"所有截面都要有 x、y、z"：
+    # 端截面 X 在 OpenVSP 里是派生量（机头恒 0/机尾恒 1，写不进去），所以做成只读；
+    # Y/Z 可写。中间截面三者都可写。
+    sec._select(0)
+    pump(app, 0.4)
+    cap_keys = sorted(params._sec_editor._editors)
+    check("机头端截面有 X/Y/Z 三行位置参数",
+          {"sec0_xloc", "sec0_yoff", "sec0_zoff"} <= set(cap_keys),
+          f"keys={cap_keys}")
+    check("端截面的 X 位置是只读的（OpenVSP 端截面 X 由首尾决定）",
+          not params._sec_editor._editors["sec0_xloc"].isEnabled())
+    check("端截面的 Y/Z 位置可编辑",
+          params._sec_editor._editors["sec0_yoff"].isEnabled()
+          and params._sec_editor._editors["sec0_zoff"].isEnabled())
+    sec._select(1)
+    pump(app, 0.4)
+    mid_keys = set(params._sec_editor._editors)
+    check("中间截面同时有 X/Y/Z 可编辑位置参数",
+          {"sec1_xloc", "sec1_yoff", "sec1_zoff"} <= mid_keys, f"keys={sorted(mid_keys)}")
+
     # ---------- 5) 形状是下拉框 ----------
     print("\n[5] 类型选择是下拉框")
     check("类型选择是下拉框", isinstance(sec.type_combo, QComboBox))
@@ -253,6 +273,19 @@ def main():
         pump(app, 0.45)
     n2 = win.engine.case.section_count_of(win.engine.case.get(cid))
     check("删空后可再加回截面（0 -> 3）", n2 == 3, f"{n1} -> {n2}")
+
+    # 新增截面的站位取**前后邻居的中点**（2026-11-22）：原来照抄邻段，
+    # 新截面和老截面停在同一站位（0.75/0.75），放样出台阶。
+    ed_now = params._sec_editor
+    params.sectionCommand.emit(
+        "insert", cid, {"after": ed_now._count(ed_now._comp)})
+    pump(app, 0.7)
+    c_now = win.engine.case.get(cid)
+    cnt = win.engine.case.section_count_of(c_now)
+    xs = [c_now.params.get("sec%d_xloc" % i) for i in range(1, cnt + 1)]
+    check("新增截面的站位落在前后两截面之间（不与邻段重合）",
+          len(set(xs)) == len(xs) and all(0 < float(v) < 1 for v in xs),
+          f"xloc={xs}")
 
     win.bridge.call = orig_call
 

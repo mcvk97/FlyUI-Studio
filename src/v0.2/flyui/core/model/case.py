@@ -699,6 +699,10 @@ WING_SECTION_FIELDS = (
 FUSELAGE_COMMON_FIELDS = (
     ("xloc", "X 轴位置（占机身长）", "", 0.0, 1.0,
      "该截面在机身上的相对位置：0 = 机头，1 = 机尾"),
+    # 横向偏心（2026-11-22 用户要求："所有截面都要有 x、y、z"）。
+    # 与 zoff 同一口径：存米，内核按"占机身长百分比"折算后写 YLocPercent。
+    ("yoff", "Y 轴位置", "m", -3.0, 3.0,
+     "该截面中心相对机身轴线的横向偏移（正值向右）"),
     ("zoff", "Z 轴位置", "m", -3.0, 3.0,
      "该截面中心相对机身轴线的高度偏移（正值向上）"),
     ("fwd_cluster", "前段聚拢", "", 0.001, 1.0,
@@ -1175,6 +1179,7 @@ def seed_section_params(role, params, count):
                 "xloc": round(idx / (count + 1.0), 4),
                 "width": round(w * scale, 4),
                 "height": round(h * scale, 4),
+                "yoff": 0.0,
                 "zoff": 0.0,
                 # OpenVSP 原生默认就是 1.0（均匀过渡）
                 "fwd_cluster": 1.0,
@@ -1213,6 +1218,11 @@ def seed_section_params(role, params, count):
             shape_key = _section_key(role, cap_idx, "shape")
             if shape_key not in params:
                 params[shape_key] = "点"
+            # 端截面的 Y/Z 位置（2026-11-22 用户要求）：默认为 0，铺出来界面
+            # 才画这两行。X 不给——OpenVSP 里端截面的 X 是派生量（机头恒 0、
+            # 机尾恒 100%，写 XLocPercent 会被直接抹回，实测），界面只读展示。
+            for pos_field in ("yoff", "zoff"):
+                params.setdefault(_section_key(role, cap_idx, pos_field), 0.0)
             # 端面尺寸基准取"头/尾附近那一截"的量级，不是机身最宽处，
             # 否则一选椭圆就冒出一个和机头一样粗的钝头
             fw, fh = fuselage_size_fallback(params)
@@ -1672,6 +1682,15 @@ class Case:
                 detail={"id": cid, "max": count_spec.hi},
                 fix="先合并或减少段数再试")
         pos = n if after is None else max(0, min(int(after), n))
+        # 机尾端截面的位置（yoff/zoff）要跟着索引一起搬：端截面的键是
+        # sec{n+1}_*，加一个中间截面之后就该变成 sec{n+2}_*。
+        # 不搬的话每加一次截面，机尾的 Y/Z 位置就被铺回 0（2026-11-22 实测）。
+        cap_pos = {}
+        if comp.role == "fuselage":
+            for f in ("yoff", "zoff"):
+                k = _section_key(comp.role, n + 1, f)
+                if k in comp.params:
+                    cap_pos[f] = comp.params[k]
         # 后移：把 pos+1..n 段的键整体挪一位
         for idx in range(n, pos, -1):
             for field in self._section_fields_of(comp.role):
@@ -1691,6 +1710,27 @@ class Case:
             tmpl = _section_key(comp.role, template_idx, field)
             if tmpl in comp.params:
                 comp.params[key] = comp.params[tmpl]
+
+        # 机身站位：新截面落在**前后两段的中点**（2026-11-22 用户反馈）。
+        # 原来直接继承邻段的 xloc，新截面和老截面停在同一站位——默认机身
+        # 加一个就是 0.75 / 0.75，两个截面挤在一起，放样出一个台阶，
+        # 看起来像"贴在机尾后面加了一刀"。
+        # 新截面永远不会落在端点上（pos 已夹在 0..n），所以"新增 = 加中间截面"。
+        if comp.role == "fuselage":
+            left = 0.0                                # 机头端
+            if pos >= 1:
+                v = comp.params.get(_section_key(comp.role, pos, "xloc"))
+                if isinstance(v, (int, float)):
+                    left = float(v)
+            right = 1.0                               # 机尾端
+            nxt = comp.params.get(_section_key(comp.role, pos + 2, "xloc"))
+            if isinstance(nxt, (int, float)):
+                right = float(nxt)
+            comp.params[_section_key(comp.role, new_idx, "xloc")] = round(
+                (left + right) / 2.0, 4)
+            # 机尾端截面的 Y/Z 位置搬到新索引（端截面索引 = 中间截面数 + 1）
+            for f, val in cap_pos.items():
+                comp.params[_section_key(comp.role, n + 2, f)] = val
         # 新段是用户显式创建的，标记为已改（否则内核不认它）
         for field in self._section_fields_of(comp.role):
             self._mark_section_touched(
@@ -1719,6 +1759,13 @@ class Case:
                 msg, code="E_PARAM_RANGE",
                 detail={"id": cid, "min": count_spec.lo}, fix="无法再删")
         idx = max(1, min(int(index), n))
+        # 机尾端截面的 Y/Z 位置：端截面索引会从 n+1 变成 n，不搬就归零
+        cap_pos = {}
+        if comp.role == "fuselage":
+            for f in ("yoff", "zoff"):
+                k = _section_key(comp.role, n + 1, f)
+                if k in comp.params:
+                    cap_pos[f] = comp.params[k]
         # 前移：把 idx+1..n 段的键挪到前一位
         for i in range(idx, n):
             for field in self._section_fields_of(comp.role):
@@ -1731,6 +1778,8 @@ class Case:
             comp.params.pop(_section_key(comp.role, n, field), None)
         self.set_param(cid, count_spec.key, n - 1)
         comp = self.get(cid)
+        for f, val in cap_pos.items():
+            comp.params[_section_key(comp.role, n, f)] = val
         # 段数变了，剩下的段要重新标记（否则内核退回整体推导值）
         for i in range(1, n):
             for field in self._section_fields_of(comp.role):
@@ -1800,14 +1849,15 @@ class Case:
         comp = self.get(cid)
         idx = self._clamp_index(comp, index)
         allowed = set(self._section_fields_at(comp.role, idx))
-        # 机头/机尾只有"形状 + 该形状的尺寸"，没有站位占比/偏心/聚类——
+        # 机头/机尾只有"形状 + 该形状的尺寸 + Y/Z 位置"，没有站位占比/聚类——
         # 往端截面写那些键不会报错，但会留下没人读的脏参数。
         n_cap = self.section_count_of(comp)
         if comp.role == "fuselage" and idx in (0, n_cap + 1):
             shape = (fields or {}).get("shape") or comp.params.get(
                 _section_key("fuselage", idx, "shape"), "点")
-            allowed = {"shape"} | {f for f, _c, _u, _lo, _hi, _d, _a
-                                   in FUSELAGE_SHAPE_FIELDS.get(shape, ())}
+            allowed = {"shape"} | {"yoff", "zoff"} | {
+                f for f, _c, _u, _lo, _hi, _d, _a
+                in FUSELAGE_SHAPE_FIELDS.get(shape, ())}
         changed = {}
         for field, raw in (fields or {}).items():
             if field not in allowed:

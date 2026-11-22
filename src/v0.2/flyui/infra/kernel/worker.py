@@ -411,24 +411,50 @@ def build_fuselage(vsp, p, hits, ref=None, quality=None, sect=None):
     # 实测 8.5 m 机身写 0.10 → 中心偏移 0.85 m = 10% × 8.5 m。
     # 所以这里的 zoff（米）要除以长度换算成百分比。
     length = float(p.get("length", 8.5))
-    zoff_applied = False
+    off_applied = False
     for k, i in enumerate(inner):
-        key = "sec%d_zoff" % (k + 1)
-        z = p.get(key)
-        # 2026-11-07 起"全由参数决定"：不再只写用户改过的截面，
-        # 否则界面上显示的垂向偏心（默认 0）与内核不一致
-        if z is None:
-            continue
-        try:
-            pct = float(z) / length if length > 1e-6 else 0.0
-            vsp.SetParmVal(
-                vsp.GetXSecParm(vsp.GetXSec(sid, i), "ZLocPercent"), pct)
-            zoff_applied = True
-        except Exception:       # noqa: BLE001
-            pass
-    if zoff_applied:
+        # 横向 + 垂向偏心（2026-11-22 起中间截面也支持 Y）：
+        # 两者量纲相同，都是"占机身长的百分比"，所以 yoff/zoff（米）÷ 长度。
+        for field, parm in (("yoff", "YLocPercent"), ("zoff", "ZLocPercent")):
+            v = p.get("sec%d_%s" % (k + 1, field))
+            if v is None:
+                continue
+            try:
+                pct = float(v) / length if length > 1e-6 else 0.0
+                vsp.SetParmVal(
+                    vsp.GetXSecParm(vsp.GetXSec(sid, i), parm), pct)
+                off_applied = True
+            except Exception:       # noqa: BLE001
+                pass
+    if off_applied:
         vsp.Update()
+        hits["yoff"] = True
         hits["zoff"] = True
+
+    # 端截面（机头/机尾）的位置（2026-11-22 用户要求"所有截面都要有 x、y、z"）。
+    # GOTCHA：端截面的 XLocPercent 是**派生量**——写进去 OpenVSP 立刻抹回 0/1，
+    # 几何不动（实测，3.42.3）；YLocPercent / ZLocPercent 则确实生效。
+    # 所以这里只写 Y/Z，X 在界面上只读展示。
+    sid = vsp.GetXSecSurf(g, 0)
+    n = vsp.GetNumXSec(sid)
+    cap_off = False
+    for cap_idx, xsec_i in ((0, 0), (n - 1, n - 1)):
+        # cap_idx 是**界面键名里的编号**：机头 = 0、机尾 = 中间截面数 + 1
+        # = (XSec 总数 - 2) + 1 = n - 1，与 XSec 索引正好相同。
+        for field, parm in (("yoff", "YLocPercent"), ("zoff", "ZLocPercent")):
+            v = p.get("sec%d_%s" % (cap_idx, field))
+            if v is None:
+                continue
+            try:
+                pct = float(v) / length if length > 1e-6 else 0.0
+                vsp.SetParmVal(
+                    vsp.GetXSecParm(vsp.GetXSec(sid, xsec_i), parm), pct)
+                cap_off = True
+            except Exception:       # noqa: BLE001
+                pass
+    if cap_off:
+        vsp.Update()
+        hits["cap_off"] = True
 
 
     # 位置写完后句柄可能已换，后面切形状要重新取

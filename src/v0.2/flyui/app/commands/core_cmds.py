@@ -536,6 +536,38 @@ def cmd_model_remove(ctx, id):
     return {"revision": ctx.revision}
 
 
+@command("model.clear", summary="清空模型（删除全部部件）",
+         returns={"removed": int, "revision": int},
+         feature="model_edit", mutates=True)
+def cmd_model_clear(ctx):
+    """清空当前算例里的**全部部件**，算例本身（名字、路径、存档）保留。
+
+    与 `case.new` 的区别（2026-11-22 用户要求增加「清空模型」按钮）：
+    case.new 换的是另一个算例；这里用户还站在原来这份算例里，
+    只是把模型清空，随时可以撤销回来。
+    """
+    _ensure_ctx(ctx)
+    case = ctx.case
+    removed = 0
+    # 从叶子往上删：remove_component 拒绝删除「还有子件」的父件
+    while case.components:
+        leaves = [c for c in case.components
+                  if not any(o.parent == c.id for o in case.components)]
+        if not leaves:                       # 理论上不会发生（有环也只是防死循环）
+            break
+        for c in leaves:
+            case.remove_component(c.id)
+            removed += 1
+    # 连接关系与"模板自带相交"都是挂在具体部件上的，部件没了就该一起清掉
+    case.connections.clear()
+    case.known_pairs.clear()
+    ctx.bump_revision()
+    ctx.emit("model.changed", {"reason": "clear", "revision": ctx.revision,
+                               "component": None})
+    ctx.log("info", f"清空模型：删除 {removed} 个部件")
+    return {"removed": removed, "revision": ctx.revision}
+
+
 @command("model.setParam", summary="修改单个参数",
          params={
              "id": Param(str, required=True, desc="部件 id"),

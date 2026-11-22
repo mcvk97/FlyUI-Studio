@@ -42,7 +42,7 @@ from host.part_preview import PartPreview
 from host.part_preview_band import PartPreviewBand
 from host.theme import Badge, SectionTitle
 from host.viewport import MeshViewport
-from host.widgets import ElidedLabel, FlowLayout, NoWheelComboBox
+from host.widgets import FlowLayout, NoWheelComboBox
 
 ROLE_ICON = {"fuselage": "◍", "main_wing": "⌒", "htail": "⌒", "vtail": "⌇",
              "pod": "◉", "nacelle": "◎", "propeller": "✳"}
@@ -303,6 +303,11 @@ class MainWindow(QMainWindow):
         self.act_export_vsp.setStatusTip(
             "按当前参数重建整机并写成 .vsp3（派生物，可在 OpenVSP 内打开）")
         self.act_quit = QAction("退出", self, shortcut=QKeySequence.Quit)
+        # 清空模型（2026-11-22）：删全部部件、保留算例，可撤销
+        self.act_clear_model = QAction("清空模型", self)
+        self.act_clear_model.setStatusTip(
+            "删除当前算例里的全部部件（算例名称与路径保留，可撤销）")
+        self.act_clear_model.triggered.connect(lambda: self._clear_model())
         for a in (self.act_new, self.act_open):
             m.addAction(a)
         # 最近打开：条目在 aboutToShow 时重建，避免启动时读一堆失效路径
@@ -314,6 +319,8 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         m.addAction(self.act_import_vsp)
         m.addAction(self.act_export_vsp)
+        m.addSeparator()
+        m.addAction(self.act_clear_model)
         m.addSeparator()
         m.addAction(self.act_quit)
         self._rebuild_recent_menu()
@@ -417,18 +424,32 @@ class MainWindow(QMainWindow):
         tb.setIconSize(QSize(16, 16))
         tb.setMovable(False)
         self.addToolBar(tb)
-        tb.addAction(self.act_new)
-        tb.addAction(self.act_open)
-        tb.addAction(self.act_save)
+        # 文件类按钮：**文案不带省略号**（2026-11-22 用户要求）。
+        # 菜单里仍保留「…」（Windows 惯例，表示点下去会弹对话框）；
+        # 工具栏用 iconText 区分——QToolButton 显示 action 时取的是 iconText。
+        for _act, _short in ((self.act_new, "新建算例"),
+                             (self.act_open, "打开算例"),
+                             (self.act_save, "保存"),
+                             (self.act_saveas, "另存为")):
+            _act.setIconText(_short)
+            tb.addAction(_act)
         # 导出：菜单里那句话太长（"导出 OpenVSP 工程（.vsp3）…"），
-        # 挂到工具栏上会把后面的重建/视图全推走。工具栏单独用一个短文案按钮，
+        # 挂到工具栏上会把后面的重建/视图全推走。工具栏用短文案，
         # 菜单里仍保留完整说法（那里有空间，也要说清楚格式）。
         self.btn_export = QToolButton()
-        self.btn_export.setText("导出 .vsp3")
+        self.btn_export.setText("导出")
         self.btn_export.setToolButtonStyle(Qt.ToolButtonTextOnly)
         self.btn_export.setToolTip("按当前参数重建整机并导出为 OpenVSP 工程（.vsp3）")
         self.btn_export.clicked.connect(self._export_vsp3)
         tb.addWidget(self.btn_export)
+
+        # 清空模型（2026-11-22 用户要求）：只删部件，算例名与路径保留，可撤销
+        self.btn_clear = QToolButton()
+        self.btn_clear.setText("清空模型")
+        self.btn_clear.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        self.btn_clear.setToolTip("删除当前算例里的全部部件（算例本身保留，可撤销）")
+        self.btn_clear.clicked.connect(lambda: self._clear_model())
+        tb.addWidget(self.btn_clear)
         tb.addSeparator()
         tb.addAction(self.act_build)
         tb.addSeparator()
@@ -626,20 +647,9 @@ class MainWindow(QMainWindow):
         flow.addWidget(self.chk_labels)
         bl2.addLayout(flow)
 
-        row3 = QHBoxLayout()
-        row3.setSpacing(5)
-        cap3 = QLabel("网格密度")
-        cap3.setFixedWidth(52)
-        row3.addWidget(cap3)
-        # 2026-11-16 用户定：**取消三档**，预览统一用高密度。
-        # 2026-11-18 补：这个标签要能自动省略——写全"高精度（预览专用）"
-        # 在 218 px 里放不下，右半边会被硬裁掉（用户反馈"右边的字被挡住"）。
-        self.lbl_quality = ElidedLabel("高精度")
-        self.lbl_quality.setToolTip(
-            "预览网格：机身/翼面周向 48 段、纵向 20 段、螺旋桨按源文件密度。\n"
-            "面积、体积、质量与气动分析始终按 OpenVSP 原生密度计算，不受此项影响。")
-        row3.addWidget(self.lbl_quality, 1)
-        bl2.addLayout(row3)
+        # 「网格密度 高精度」这一行已删除（2026-11-22 用户要求）：三档早就取消、
+        # 预览固定高密度，这行字既不能点也不会变，纯占地方。
+        # 密度口径写在预览带「适配」按钮的 tooltip 与依赖包说明里。
 
         bl.addWidget(box)
 
@@ -1226,6 +1236,36 @@ class MainWindow(QMainWindow):
                                  theme.WARN)
             self._refresh_all()
             self._build()
+
+    def _clear_model(self, confirm=True):
+        """清空模型：删掉当前算例的全部部件，算例本身保留、可撤销。
+
+        2026-11-22 用户要求加在工具栏。和「新建算例」的区别要说清：
+        这里算例名与文件路径都不动，用户还站在这份算例里。
+
+        `confirm=False` 只给自动化用——`dialogs.ask` 在无弹窗模式下返回
+        default_yes，而清空是危险动作、默认项是「取消」，否则验收点不动它。
+        注意别把它直接接到 clicked/triggered 上（信号会带一个 checked=False）。
+        """
+        st = self.call_state() or {}
+        comps = st.get("components") or []
+        if not comps:
+            self._status("模型已经是空的，没有可清空的部件", theme.TEXT_DIM)
+            return
+        if confirm and not dialogs.ask(
+                self, "清空模型",
+                f"将删除当前算例里的全部 {len(comps)} 个部件。",
+                "算例名称与文件路径保留；清空后可以用 Ctrl+Z 撤销（50 步以内）。",
+                yes_text="清空", no_text="取消", default_yes=False, danger=True):
+            return
+        r = self._call("model.clear")
+        if r is None:
+            return
+        self._refresh_all()
+        self._refresh_edit_actions()
+        self._status(f"已清空模型（删除 {r.get('removed', len(comps))} 个部件），"
+                     "可撤销", theme.ACCENT)
+        self._build()
 
     def _open_case(self, path=None):
         """打开算例：选 case.json（也可选 .vsp3 走反解导入）。"""

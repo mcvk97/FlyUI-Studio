@@ -365,7 +365,9 @@ def _map_fuselage(geom, put, note, sc, off, comp=None):
         put("sec%d_shape" % idx, shape, "截面形状")
         put("sec%d_xloc" % idx, float(parms.get("XLocPercent", (k + 1) / (n + 1.0))),
             "截面位置")
-        # ZLocPercent 的量纲是"占机身长度的百分比"，换米要乘 length
+        # ZLocPercent / YLocPercent 的量纲都是"占机身长度的百分比"，换米要乘 length
+        put("sec%d_yoff" % idx, float(parms.get("YLocPercent", 0.0)) * length * sc,
+            "截面横向偏心")
         put("sec%d_zoff" % idx, float(parms.get("ZLocPercent", 0.0)) * length * sc,
             "截面垂向偏心")
         for field, names in SHAPE_SIZE_KEYS.get(shape, ()):
@@ -404,6 +406,12 @@ def _map_fuselage(geom, put, note, sc, off, comp=None):
                 put("sec%d_%s" % (tail, field), float(val) * k_sc, "端截面尺寸")
         if "XLocPercent" in parms:
             put("sec%d_xloc" % tail, float(parms["XLocPercent"]), "端截面位置")
+        # 端截面的 Y/Z 位置（2026-11-22）：与中间截面同口径，百分比 × 机身长。
+        # 不读回来，机头下垂 / 偏置这类特征一改参数就丢了。
+        for _f, _nm in (("yoff", "YLocPercent"), ("zoff", "ZLocPercent")):
+            if _nm in parms:
+                put("sec%d_%s" % (tail, _f),
+                    float(parms[_nm]) * length * sc, "端截面位置")
         _capture_quad(comp, tail, parms)
 
 

@@ -302,7 +302,8 @@ NumericField {{ background: {c['INPUT_BG']}; border: 1px solid {c['LINE']}; bord
 NumericField[focused="true"] {{ border-color: {c['ACCENT']}; }}
 NumericField[invalid="true"] {{ border-color: {c['ERR']}; background: {c['INVALID_BG']}; }}
 NumericField[warn="true"] {{ border-color: {c['WARN']}; }}
-NumericField[enabled="false"] {{ background: {c['BG2']}; }}
+/* 只读数值（如端截面的 X 位置）：虚线框 + 深底，一眼看出"能看不能改" */
+NumericField:disabled {{ background: {c['BG0']}; border: 1px dashed {c['INPUT_DISABLED_LINE']}; }}
 QToolButton#numStep {{ background: transparent; border: none; color: {c['TEXT_DIM']};
     padding: 0; margin: 0; border-radius: 3px; }}
 QToolButton#numStep:hover {{ background: {c['BG3']}; color: {c['TEXT']}; }}
