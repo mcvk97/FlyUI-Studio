@@ -1,18 +1,18 @@
-VERSION=0.2.0
-CODENAME=参数化（M3.5 · 模型库）
-STATUS=开发中（M0–M3.5 已交付；本轮：模型库模板化、短舱部件、机头保真、界面字号重构）
-DATE=2026-11-21
-BUILD=3
+VERSION=1.0.0
+CODENAME=正式版
+STATUS=正式发行（首个 Windows 一键安装版，全功能随包分发）
+DATE=2026-11-23
+BUILD=1
 
 PRODUCT=FlyUI Studio
 DESC=中文界面飞行器构型设计工作台
 
 HOST_PYTHON=3.13.14
 KERNEL_PYTHON=3.9.13
-PYSIDE6=6.10.3（开发机）
+PYSIDE6=6.10.3（随包 runtime/python39）
 VTK=9.6.2（runtime/python39，3D 视口可用）
-BACKEND=openvsp（默认）| analytic-preview（无内核时的解析兜底）
-OPENVSP=3.42.3（独立进程接入）
+BACKEND=openvsp（默认，随包分发）| analytic-preview（无内核时的解析兜底）
+OPENVSP=3.42.3（独立进程接入，随包分发）
 
 KERNEL_ACCEPTANCE=7/7
 M1_ACCEPTANCE=7/7
@@ -20,14 +20,20 @@ M2_ACCEPTANCE=16/16
 M3_ACCEPTANCE=18/18
 TEMPLATE_ACCEPTANCE=25/25
 MAPPING_ACCEPTANCE=41/41
-UI_ACCEPTANCE=17/17
-DEMO=11/11
+UI_ACCEPTANCE=23/23
+SECTION_UI_ACCEPTANCE=43/43
+LAYOUT_ACCEPTANCE=34/34
+SESSION_ACCEPTANCE=19/19
+FILE_E2E=15/15
+SELFTEST=33/33
+DEMO=0 失败
 IPC=进程管道 + JSON 行协议
 CRASH_RECOVERY=自动重启，实测 697 ms（限值 30000 ms）
 
 M2_SCOPE=参数元信息补全 / 质量属性录入 / 硬联动 / 越界与穿模粗判 / 复制 / 撤销重做 / 空白模板与另存为 / 授权骨架
 M3_SCOPE=几何量回读与参数落地自检 / 完整校验（AABB 粗筛 + 内核间距）/ 规则库与覆盖 / 报告落盘与过期标记
 M35_SCOPE=模型库 5 型内置模板（反解 + 包络/体积基准）/ 算例包与 vsp3 枢纽 / 发动机短舱部件 / 机头四象限塑形
+V1_SCOPE=截面 X/Y/Z 位置（含端截面）/ 新增截面落中点 / 工具栏重排与清空模型 / 下拉箭头与主题一致性 / 一键安装包
 LICENSE=仅骨架（端口 + 分发器判定 + 开关 + 台账），无 Ed25519 验签（V1.1）
 MASS_PROP=体积形心 + 均质惯量，逐部件密度，未含内部结构
 INTERFERENCE=重建后 AABB 粗判；完整校验用内核间距（表面采样为解析后端兜底）

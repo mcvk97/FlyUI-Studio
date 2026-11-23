@@ -80,3 +80,7 @@ src/v0.2/flyui/tools/probe_*_result.json
 
 # 原始素材解压目录（逆向用，体积大，不入库）
 /Model/
+
+# ---- v1.0 安装包构建产物（可重现，不进仓库）----
+/dist_v1/
+/installer/.build/

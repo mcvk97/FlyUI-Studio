@@ -40,7 +40,7 @@ def safe_filename(name):
 
 
 # 产品版本：与 flyui/VERSION 的 VERSION= 保持一致（领域层不做 IO，故用常量）
-APP_VERSION = "0.2.0"
+APP_VERSION = "1.0.0"
 
 # 部件原型：机身 / 翼面 / 短舱 / 螺旋桨（旋翼 rotor 保留枚举，V1.5 实现）
 MODULES = ("fuselage", "wing", "pod", "prop")

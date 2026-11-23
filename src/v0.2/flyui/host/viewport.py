@@ -13,7 +13,7 @@ import math
 
 from PySide6.QtCore import Qt, QRect, Signal
 from PySide6.QtGui import QColor, QFont, QPainter
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel, QSizePolicy
+from PySide6.QtWidgets import QFrame, QWidget, QVBoxLayout, QLabel, QSizePolicy
 
 from host import theme
 
@@ -156,12 +156,19 @@ class MeshViewport(QWidget):
         # 自定义交互样式：按下时若命中高亮的截面环，就走"拖动截面"而不是转相机
         style = _SectionDragStyle(self)
         self._interactor.SetInteractorStyle(style)
-        self._placeholder = QLabel(self)
-        self._placeholder.setText("尚无几何 —— 点“重建模型”生成预览")
-        self._placeholder.setAlignment(Qt.AlignCenter)
-        self._placeholder.setStyleSheet(
-            f"color:{theme.VIEW_EMPTY};font-size:{theme.FONT_SIZES['BODY']}px;background:transparent;")
-        self._placeholder.setGeometry(0, 0, 400, 30)
+        # 空状态提示：**不能**用「透明 QLabel 直接叠在 VTK 原生窗口上」。
+        # 原生窗口是独立 HWND，Qt 的透明子控件在那块矩形里不会被重绘，
+        # 露出的是未初始化的黑像素——浅色主题下就是视口中间一条黑带
+        # （2026-11-23 用户截图）。改成自带不透明背景的小卡片，
+        # 卡片自己填色，无论底层是什么都不会再出黑块。
+        self._placeholder = QFrame(self)
+        self._placeholder.setObjectName("ViewEmpty")
+        self._placeholder.setAttribute(Qt.WA_StyledBackground, True)
+        pl = QVBoxLayout(self._placeholder)
+        pl.setContentsMargins(18, 10, 18, 10)
+        self._placeholder_text = QLabel("尚无几何 —— 点“重建模型”生成预览")
+        self._placeholder_text.setAlignment(Qt.AlignCenter)
+        pl.addWidget(self._placeholder_text)
         self._placeholder.hide()
         # 部件名称用 Qt 覆盖层画（VTK 的 3D 文本不支持中文）
         self._label_overlay = _PartLabels(self, self)
@@ -184,8 +191,9 @@ class MeshViewport(QWidget):
         self._renderer.SetBackground(*theme.VIEW_BG)
         self._renderer.SetBackground2(*theme.VIEW_BG2)
         if hasattr(self, "_placeholder"):
-            self._placeholder.setStyleSheet(
-                f"color:{theme.VIEW_EMPTY};font-size:{theme.FONT_SIZES['BODY']}px;background:transparent;")
+            # 卡片底色走全局 QSS（QFrame#ViewEmpty），这里只要重绘：
+            # 它叠在原生窗口上，主题换了不主动 update 会留着旧底色
+            self._placeholder.update()
         if hasattr(self, "_grid"):
             self._grid.GetProperty().SetColor(*theme.GRID)
         if getattr(self, "_overlay", None) is not None:
@@ -266,7 +274,7 @@ class MeshViewport(QWidget):
         if loaded == 0:
             # 真的没有几何可显示时才清空（老场景留着比空场景更可信）
             self.clear()
-            self._placeholder.setVisible(True)
+            self._show_placeholder()
             self.render()
             return False
 
@@ -1241,11 +1249,30 @@ class MeshViewport(QWidget):
     def reset_camera(self):
         self._fit()
 
+    def _place_placeholder(self):
+        """把空状态卡片摆到视口正中（尺寸按内容自适应）。"""
+        ph = getattr(self, "_placeholder", None)
+        if ph is None:
+            return
+        hint = ph.sizeHint()
+        w = min(hint.width(), max(120, self.width() - 24))
+        h = hint.height()
+        ph.setGeometry(max(0, (self.width() - w) // 2),
+                       max(0, (self.height() - h) // 2), w, h)
+
+    def _show_placeholder(self):
+        ph = getattr(self, "_placeholder", None)
+        if ph is None:
+            return
+        self._place_placeholder()
+        ph.show()
+        ph.raise_()          # 必须压在原生 VTK 窗口之上
+
     def resizeEvent(self, ev):
         super().resizeEvent(ev)
-        if hasattr(self, "_placeholder") and self._placeholder.isVisible():
-            self._placeholder.setGeometry(0, self.height() // 2 - 15,
-                                          self.width(), 30)
+        if getattr(self, "_placeholder", None) is not None \
+                and self._placeholder.isVisible():
+            self._place_placeholder()
         # 把 Qt 控件的真实尺寸同步给 VTK 渲染窗口。
         # 不同步的后果很隐蔽：VTK 一直按初始的 300×300 算出宽高比 1:1，
         # 而控件实际是宽屏，取景算距离时用的 aspect 是错的，模型只会占
@@ -1312,7 +1339,7 @@ class MeshViewport(QWidget):
         self._actors.clear()
         self._groups.clear()
         if hasattr(self, "_placeholder"):
-            self._placeholder.show()
+            self._show_placeholder()
 
     def screenshot(self, path):
         if not self._enabled or self._render_window is None:

@@ -361,6 +361,15 @@ def main():
     back_ok = theme.is_dark() and theme.BG0 == "#0e1218" and "0e1218" in app.styleSheet()
     check("深浅主题即时切换（QSS 与令牌同步）", light_ok and back_ok,
           f"切浅色 {light_ok}，切回深色 {back_ok}")
+    # 3D 视口的空状态卡片**必须自带不透明底色**：它叠在 VTK 原生窗口上，
+    # 原生窗口区域不参与 Qt 的透明合成，透明底会露出黑像素
+    # （2026-11-23 用户截图里的"视口中间一条黑带"）。
+    qss = app.styleSheet()
+    busy = ""
+    if "QFrame#ViewEmpty" in qss:
+        busy = qss.split("QFrame#ViewEmpty", 1)[1][:160]
+    check("视口空状态卡片有不透明底色（不叠黑块）",
+          "background:" in busy, busy.replace("\n", " ")[:80])
 
     # ---------- 16 工具栏前半段 + 清空模型 ----------
     # 2026-11-22 用户定：新建算例 / 打开算例（不带省略号）、保存、另存为、

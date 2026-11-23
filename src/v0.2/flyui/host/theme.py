@@ -190,6 +190,13 @@ QMainWindow, QWidget {{ background: {c['BG0']}; color: {c['TEXT']}; }}
 QVTKRenderWindowInteractor {{ background: transparent; border: none; }}
 QWidget#Sidebar, QWidget#RightBar, QWidget#FuncPage {{ background: {c['BG1']}; }}
 QWidget#PreviewBand {{ background: {c['BG1']}; border-top: 1px solid {c['LINE']}; }}
+/* 3D 视口的空状态卡片：**必须自带不透明背景**。它是叠在 VTK 原生窗口上的
+   Qt 控件，原生窗口区域不会参与 Qt 的透明合成——透明底会露出未初始化的
+   黑像素（浅色主题下就是视口中间一条黑带，2026-11-23 用户截图）。 */
+QFrame#ViewEmpty {{ background: {c['BG1']}; border: 1px solid {c['LINE']};
+    border-radius: 8px; }}
+QFrame#ViewEmpty QLabel {{ background: transparent; color: {c['TEXT_DIM']};
+    font-size: {f['BODY']}px; }}
 /* 最左侧功能栏：底色比侧栏深一档，与部件树分开；选中项用左侧竖条 + 浅底，
    竖条是唯一不依赖颜色深浅的"当前在哪一页"标记，浅色主题下也认得出。 */
 QWidget#FuncRail {{ background: {c['BG0']}; border-right: 1px solid {c['LINE']}; }}

@@ -66,6 +66,19 @@ def boot():
     candidates.append(r"D:\OpenVSP-3.42.3-win64\python")
     here = os.path.dirname(os.path.abspath(__file__))
     candidates.append(os.path.join(here, "openvsp_py"))
+    # **安装包结构**（2026-11-23，v1.0）：
+    #   <install>/app/flyui/infra/kernel/  ← 本文件
+    #   <install>/openvsp/python/          ← 随包分发的 OpenVSP 绑定
+    # 不依赖环境变量，用户装完就能用 OpenVSP 内核（"全功能"的前提）。
+    for up in (4, 3):
+        base = here
+        for _ in range(up):
+            base = os.path.dirname(base)
+        candidates.append(os.path.join(base, "openvsp", "python"))
+    # PyInstaller 冻结形态（若将来整体冻结）
+    meipass = getattr(sys, "_MEIPASS", "")
+    if meipass:
+        candidates.append(os.path.join(meipass, "openvsp", "python"))
 
     last = None
     for base in candidates:
